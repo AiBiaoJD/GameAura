@@ -4,6 +4,7 @@
 #include "My_UI/ViewModel/My_MVVM_LoadScreen.h"
 
 #include "Kismet/GameplayStatics.h"
+#include "My_GameMode/My_AuraGameInstance.h"
 #include "My_GameMode/MyGameModeBase.h"
 #include "My_GameMode/My_LoadScreenSaveGame.h"
 #include "My_UI/ViewModel/My_MVVM_LoadSlot.h"
@@ -53,13 +54,25 @@ void UMy_MVVM_LoadScreen::NewSlotButtonPressed(int32 Slot, const FString& EnterN
 	/* 资产名同时记下来：显示名给玩家看，资产名给 TravelToMap 反查关卡用 */
 	LoadSlots[Slot]->MapAssetName = MyGameMode->DefaultMap.ToSoftObjectPath().GetAssetName();
 
+	/* 出生点标记：新档一律从 GameMode 配的默认点开始 */
+	LoadSlots[Slot]->PlayerStartTag = MyGameMode->DefaultPlayerStartTag;
+
 	/* 第二步：状态改成 Taken，下面 InitializeSlot 按它广播 2 */
 	LoadSlots[Slot]->SlotStatus = EMy_SaveSlotStatus::Taken;
 
 	/* 第三步：交给 GameMode 落盘，VM -> SaveGame -> 磁盘 */
 	MyGameMode->SaveSlotData(LoadSlots[Slot]);
 
-	/* 第四步：按刚设好的状态切页，不再硬编码 2 */
+	/* 第四步：记进 GameInstance，切关卡后新 GameMode 靠它读档和选出生点 */
+	/* ViewModel 不是 Actor，没有 GetGameInstance()，借 GameMode 拿 */
+	if (UMy_AuraGameInstance* MyGameInstance = Cast<UMy_AuraGameInstance>(MyGameMode->GetGameInstance()))
+	{
+		MyGameInstance->LoadSlotName = LoadSlots[Slot]->SlotName;
+		MyGameInstance->LoadSlotIndex = LoadSlots[Slot]->SlotIndex;
+		MyGameInstance->PlayerStartTag = LoadSlots[Slot]->PlayerStartTag;
+	}
+
+	/* 第五步：按刚设好的状态切页，不再硬编码 2 */
 	LoadSlots[Slot]->InitializeSlot();
 }
 
@@ -77,6 +90,26 @@ void UMy_MVVM_LoadScreen::TakenSlotButtonPressed(int32 Slot)
 	{
 		LoadSlot.Value->OnEnableSelectSlotButton.Broadcast(LoadSlot.Key != Slot);
 	}
+}
+
+void UMy_MVVM_LoadScreen::PlayButtonPressed()
+{
+	if (!IsValid(SelectedSlot)) return;
+
+	AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
+	if (!IsValid(MyGameMode)) return;
+
+	/* 把选中的槽位记进 GameInstance：切关卡时旧对象全部销毁，只有它活下来 */
+	/* 新 GameMode 靠这两个字段读档，靠 PlayerStartTag 决定从哪个点生成 */
+	UMy_AuraGameInstance* MyGameInstance = Cast<UMy_AuraGameInstance>(MyGameMode->GetGameInstance());
+	if (!IsValid(MyGameInstance)) return;
+
+	MyGameInstance->LoadSlotName = SelectedSlot->SlotName;
+	MyGameInstance->LoadSlotIndex = SelectedSlot->SlotIndex;
+	MyGameInstance->PlayerStartTag = SelectedSlot->PlayerStartTag;
+
+	/* 槽位里记着地图名，GameMode 拿它去 Maps 表换出关卡资产再跳 */
+	MyGameMode->TravelToMap(SelectedSlot);
 }
 
 void UMy_MVVM_LoadScreen::DeleteButtonPressed()
@@ -98,18 +131,6 @@ void UMy_MVVM_LoadScreen::DeleteButtonPressed()
 	SelectedSlot = nullptr;
 }
 
-void UMy_MVVM_LoadScreen::PlayButtonPressed()
-{
-	if (!IsValid(SelectedSlot)) return;
-
-	AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
-	if (!IsValid(MyGameMode)) return;
-
-	/* TODO: 把选中的槽位记进自己的 GameInstance，新关卡靠它读档 */
-
-	/* 槽位里记着地图名，GameMode 拿它去 Maps 表换出关卡资产再跳 */
-	MyGameMode->TravelToMap(SelectedSlot);
-}
 
 void UMy_MVVM_LoadScreen::LoadData()
 {
@@ -119,11 +140,12 @@ void UMy_MVVM_LoadScreen::LoadData()
 	{
 		UMy_LoadScreenSaveGame* LoadScreenSaveGame = MyGameMode->GetSaveSlotData(LoadSlot.Value->SlotName, LoadSlot.Value->SlotIndex);
 		if (!LoadScreenSaveGame) continue;
-		
+
 		LoadSlot.Value->SlotStatus = LoadScreenSaveGame->SlotStatus;
 		LoadSlot.Value->SetPlayerName(LoadScreenSaveGame->PlayerName);
 		LoadSlot.Value->SetMapName(LoadScreenSaveGame->MapName);
 		LoadSlot.Value->MapAssetName = LoadScreenSaveGame->MapAssetName;
+		LoadSlot.Value->PlayerStartTag = LoadScreenSaveGame->PlayerStartTag;
 		LoadSlot.Value->InitializeSlot();
 	}
 }

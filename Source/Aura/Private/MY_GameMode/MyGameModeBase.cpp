@@ -3,7 +3,9 @@
 
 #include "My_GameMode/MyGameModeBase.h"
 
+#include "GameFramework/PlayerStart.h"
 #include "Kismet/GameplayStatics.h"
+#include "My_GameMode/My_AuraGameInstance.h"
 #include "My_GameMode/My_LoadScreenSaveGame.h"
 #include "My_UI/ViewModel/My_MVVM_LoadSlot.h"
 
@@ -20,6 +22,7 @@ void AMyGameModeBase::SaveSlotData(UMy_MVVM_LoadSlot* LoadSlot)
 	LoadScreenSaveGame->PlayerName = LoadSlot->GetPlayerName();
 	LoadScreenSaveGame->MapName = LoadSlot->GetMapName();
 	LoadScreenSaveGame->MapAssetName = LoadSlot->MapAssetName;
+	LoadScreenSaveGame->PlayerStartTag = LoadSlot->PlayerStartTag;
 	LoadScreenSaveGame->SlotStatus = EMy_SaveSlotStatus::Taken;
 
 	UGameplayStatics::SaveGameToSlot(LoadScreenSaveGame, LoadSlot->SlotName, LoadSlot->SlotIndex);
@@ -53,7 +56,6 @@ void AMyGameModeBase::TravelToMap(UMy_MVVM_LoadSlot* Slot) const
 	if (!IsValid(Slot)) return;
 
 	/* 槽位里记的是显示名，用它去 Maps 表里换出真正的关卡资产 */
-	/* 教程这里用 FindChecked，key 不存在会直接断言崩溃；换成 Find 后查不到就走下面的兜底 */
 	const TSoftObjectPtr<UWorld>* Map = Maps.Find(Slot->GetMapName());
 	if (Map && !Map->IsNull())
 	{
@@ -79,6 +81,46 @@ FString AMyGameModeBase::GetMapNameFromMapAssetName(const FString& MapAssetName)
 		}
 	}
 	return FString();
+}
+
+AActor* AMyGameModeBase::ChoosePlayerStart_Implementation(AController* Player)
+{
+	TArray<AActor*> FoundActors;
+	UGameplayStatics::GetAllActorsOfClass(GetWorld(), APlayerStart::StaticClass(), FoundActors);
+	if (FoundActors.IsEmpty()) return nullptr;
+
+	/* 期望的标记：GameInstance 里存的是玩家上次停留的存档点，读档 / 新建档时写入 */
+	/* 为空说明这次不是从存档进来的，退回蓝图里配的默认标记 */
+	FName DesiredTag = DefaultPlayerStartTag;
+	if (const UMy_AuraGameInstance* MyGameInstance = Cast<UMy_AuraGameInstance>(GetGameInstance()))
+	{
+		if (!MyGameInstance->PlayerStartTag.IsNone())
+		{
+			DesiredTag = MyGameInstance->PlayerStartTag;
+		}
+	}
+
+	AActor* DefaultTagActor = nullptr;
+	for (AActor* Actor : FoundActors)
+	{
+		APlayerStart* PlayerStart = Cast<APlayerStart>(Actor);
+		if (!PlayerStart) continue;
+
+		if (!DesiredTag.IsNone() && PlayerStart->PlayerStartTag == DesiredTag)
+		{
+			return PlayerStart;
+		}
+
+		/* 顺手记下默认标记对应的点，作为第二顺位 */
+		if (DefaultTagActor == nullptr && !DefaultPlayerStartTag.IsNone() && PlayerStart->PlayerStartTag == DefaultPlayerStartTag)
+		{
+			DefaultTagActor = PlayerStart;
+		}
+	}
+
+	/* 一个都没匹配上：用默认标记的点，再不行用找到的第一个 */
+	/* 不能返回 nullptr，那样玩家会掉到 WorldSettings 的位置（0,0,0） */
+	return DefaultTagActor ? DefaultTagActor : FoundActors[0];
 }
 
 void AMyGameModeBase::BeginPlay()

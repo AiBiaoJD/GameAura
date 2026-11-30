@@ -51,6 +51,11 @@ public:
 	UPROPERTY()
 	FString MapAssetName;
 
+	/* 出生点标记：新建档取 GameMode 的 DefaultPlayerStartTag，读档时从 SaveGame 读回来 */
+	/* 决定进关卡后从哪个 PlayerStart 生成，界面不显示所以不需要 FieldNotify */
+	UPROPERTY()
+	FName PlayerStartTag = FName();
+
 	/* 槽位状态：Vacant/EnterName/Taken，InitializeSlot 据此决定广播哪一页 */
 	/* 和 SaveGame 里的同名字段对应，存盘时写出去，读档时读回来 */
 	UPROPERTY()

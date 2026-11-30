@@ -16596,3 +16596,282 @@ TWeakPtr<FMyThing>   C;   // 配 TSharedPtr 用，不增加计数
 ```
 
 UObject 及其子类**禁止** `new` / `delete`：用 `NewObject<>()` / `SpawnActor<>()` 创建，交给 GC 销毁。手动 `delete` 一个 UObject 会破坏 GC 的内部记录，直接崩。
+
+---
+
+## 九十二、GameInstance 与出生点：跨关卡状态怎么传（★）
+
+### 92.1 切关卡会销毁什么
+
+`OpenLevel` 做的事：销毁当前 `UWorld`（连同 GameMode、HUD、PlayerController、所有 Actor、所有 Widget），加载新 World，按配置 spawn 新 GameMode。
+
+旧的 GameMode 是被**销毁**的，新的是**凭空创建**的，两者之间没有调用栈相连。所以「玩家选了哪个档」这件事，如果不提前存起来，切关卡那一刻就永久丢失。
+
+| 对象 | 切关卡后 |
+|---|---|
+| GameMode / HUD / Widget / ViewModel | 销毁 |
+| `SelectedSlot` 指针 | 悬空 |
+| `.sav` 文件 | 还在（磁盘） |
+| `UGameInstance` | **原地不动** |
+
+函数调用是递纸条，关卡切换是搬办公室。旧办公室清空，新办公室全新装修，东西只能提前放进公共仓库。
+
+### 92.2 UGameInstance 的定位
+
+引擎在游戏启动时创建，退出游戏才销毁。一个进程一份（PIE 多客户端各一份）。它不是 Actor，不挂在任何 World 上，所以切关卡时不受影响。
+
+`UMy_AuraGameInstance` 只放三个字段：
+
+```cpp
+UPROPERTY() FString LoadSlotName = FString();
+UPROPERTY() int32   LoadSlotIndex = 0;
+UPROPERTY() FName   PlayerStartTag = FName();
+```
+
+三个都是「跨关卡必须记住的坐标」。游戏数据（等级、属性、位置）一个都不放——那些属于 SaveGame。
+
+### 92.3 为什么坐标不能放进存档
+
+因为循环依赖：
+
+```
+要读 PlayerStartTag  →  要先打开 .sav
+                     →  要先知道 SlotName
+                     →  SlotName 只能来自 GameInstance
+```
+
+存档文件**不可能记录自己的文件名**——读取它之前就得先知道文件名。这是逻辑上的自指。
+
+所以 `LoadSlotName` / `LoadSlotIndex` 在架构上只能放 GI。把 Tag 塞进 SaveGame 并不能消除对 GI 的依赖，只是把「读一个字段」变成「一次文件 IO + 反序列化」。
+
+### 92.4 为什么 PlayerStartTag 也放 GI，而不是只放磁盘
+
+`PlayerStartTag` 确实是玩家进度，必须进存档。但它的**读取时机**很特殊：`ChoosePlayerStart` 每次 `RestartPlayer` 都调（进关卡 1 次 + 每次死亡重生 1 次）。
+
+| | GI 缓存 | 每次读盘 |
+|---|---|---|
+| 取值成本 | 读一个 `FName`，纳秒级 | `DoesSaveGameExist` + `LoadGameFromSlot` 全量反序列化，毫秒级 |
+| 需要同步 | 要（存盘时回填） | 不要 |
+| 文件损坏 | 不受影响 | 取不到值 |
+
+教程选了前者：**多维护一个字段，换热路径不碰 IO**。
+
+还有一个硬约束：`ChoosePlayerStart` 早于 `GameMode::BeginPlay`。因为 PlayerController 的 `Login` / `PostLogin` 在 `World->BeginPlay()` 之前就完成了。所以「让 GameMode 在 BeginPlay 里读一次存成成员」这条路走不通——需要它的时候它还没初始化。
+
+能跨过这个时序、又能在 spawn 瞬间零成本取值的对象，只有 GameInstance。
+
+### 92.5 三条写入路径
+
+| 时机 | 谁写 | 写入的值 |
+|---|---|---|
+| 新建存档 | `NewSlotButtonPressed` | `DefaultPlayerStartTag` |
+| 点 Play | `PlayButtonPressed` | `SelectedSlot->PlayerStartTag`（来自磁盘） |
+| **游戏内存档点** | `SaveInGameProgressData` | 新存档点的 Tag，**同时回填 GI** |
+
+第三条是关键。没有它，玩家在 CP2 存档后死亡，GI 里还是进游戏时的 CP1，重生会退回起点。
+
+```cpp
+// 教程 AuraGameModeBase.cpp:73
+AuraGameInstance->PlayerStartTag = SaveObject->PlayerStartTag;
+```
+
+这一行让 GI 成为磁盘的镜像。它存在的唯一意义，就是让 `ChoosePlayerStart` 不必读盘。
+
+### 92.6 SlotVM 是中间站
+
+`PlayerStartTag` 在三个地方各有一份：`.sav`、`SlotVM`、`GI`。VM 那份不是冗余：
+
+1. `LoadData` 读盘时的落点（`.sav` → VM）
+2. `SaveSlotData` 存盘时的源（VM → `.sav`）
+3. `PlayButtonPressed` 抄给 GI（VM → GI）
+
+缺了 VM 这份，「从主菜单读已有存档进游戏」的出生点会永远错——`LoadData` 读出来的 Tag 没地方放，`Play` 时只能写默认值。
+
+这也解释了为什么 `My_LoadScreenSaveGame` 和 `My_MVVM_LoadSlot` 的字段几乎一模一样：**同一份数据在磁盘世界和内存世界的两份拷贝**。
+
+字段写法由「要不要驱动 UI」决定，不由重要程度决定：
+
+| 字段 | 写法 | 原因 |
+|---|---|---|
+| `PlayerName` / `MapName` | private + `FieldNotify` + `Setter/Getter` | 显示在界面上，值变化要广播 |
+| `PlayerStartTag` / `MapAssetName` | public | 纯数据，不上界面 |
+
+`NewSlotButtonPressed` 里 `VM->PlayerStartTag = DefaultPlayerStartTag` 之后，第四步再从 VM 读出来抄给 GI，值完全一样，只是转了一手。教程是两次都直接问 GameMode，功能等价。统一从 VM 读的好处是：GI 的值永远来自 VM，而 VM 的来源由调用方决定（新建档来自 Default，读档来自磁盘）——一个出口，两个入口。
+
+### 92.7 ChoosePlayerStart 的四级优先级
+
+```cpp
+AActor* AMyGameModeBase::ChoosePlayerStart_Implementation(AController* Player)
+{
+	TArray<AActor*> FoundActors;
+	UGameplayStatics::GetAllActorsOfClass(GetWorld(), APlayerStart::StaticClass(), FoundActors);
+	if (FoundActors.IsEmpty()) return nullptr;
+
+	FName DesiredTag = DefaultPlayerStartTag;
+	if (const UMy_AuraGameInstance* MyGameInstance = Cast<UMy_AuraGameInstance>(GetGameInstance()))
+	{
+		if (!MyGameInstance->PlayerStartTag.IsNone())
+		{
+			DesiredTag = MyGameInstance->PlayerStartTag;
+		}
+	}
+
+	AActor* DefaultTagActor = nullptr;
+	for (AActor* Actor : FoundActors)
+	{
+		APlayerStart* PlayerStart = Cast<APlayerStart>(Actor);
+		if (!PlayerStart) continue;
+
+		if (!DesiredTag.IsNone() && PlayerStart->PlayerStartTag == DesiredTag)
+		{
+			return PlayerStart;
+		}
+
+		if (DefaultTagActor == nullptr && !DefaultPlayerStartTag.IsNone()
+			&& PlayerStart->PlayerStartTag == DefaultPlayerStartTag)
+		{
+			DefaultTagActor = PlayerStart;
+		}
+	}
+
+	return DefaultTagActor ? DefaultTagActor : FoundActors[0];
+}
+```
+
+四级降级：
+
+| 级 | 条件 | 结果 |
+|---|---|---|
+| 1 | GI 的 Tag 命中 | 用那个点 |
+| 2 | 没命中，但有 `DefaultPlayerStartTag` 对应的点 | 退回默认点 |
+| 3 | 都没有 | `FoundActors[0]`，顺序不保证 |
+| 4 | 关卡里一个 PlayerStart 都没有 | `nullptr` → 引擎退回 WorldSettings（0,0,0），掉虚空 |
+
+第 2 级需要「顺手记」：循环里不 return，但把匹配 `DefaultPlayerStartTag` 的第一个点存进 `DefaultTagActor`。`DefaultTagActor == nullptr` 这个条件保证只记第一个。没有它，「GI 是 CP3、关卡里只有 CP1」时会直接掉到第 3 级的随机点。
+
+`!DesiredTag.IsNone()` 这个前置判断是防「想要空名字」——`DesiredTag` 为 `None` 时跳过匹配，避免误选一个同样没配 Tag 的点。
+
+四种典型场景：
+
+| 场景 | GI 的 Tag | 走的路径 |
+|---|---|---|
+| 正常读档 | `CP2` | 第 1 级，命中 |
+| 旧存档（无该字段） | `None` | 第 2 级，退回默认点 |
+| 编辑器直接 Play | `None`（GI 没被写过） | 第 2 级，退回默认点 |
+| GI 有值但关卡里没这个点 | `CP9` | 第 2 级，退回默认点 |
+| GameInstance Class 配错 | Cast 失败 | 第 2 级，退回默认点（但读档信息全丢） |
+
+注意第三种和第四种都会落到第 2 级，但原因不同：前者是「没有来源」，后者是「来源无效」。所以 `DefaultPlayerStartTag` **必须配**——没配时 `DesiredTag` 和 `DefaultTagActor` 双双为 `None`，直接掉到第 3 级的随机点。
+
+### 92.8 为什么不直接在存档里存 FVector + FRotator
+
+技术上可行，很多游戏就是这么做的。用 Tag 有三个理由：
+
+1. **安全**：玩家可能在跳跃中、坠落中、被击退时存档，读档直接在那个坐标生成容易卡墙或掉进虚空。设计好的出生点不存在这个问题。
+2. **朝向可控**：面朝哪里在关卡里摆好比在代码里算直观。
+3. **省体积**：一个 `FName` vs 7 个 `float`。
+
+代价是关卡设计师必须把每个点摆好、命名好。用设计师的工作量换程序的安全性。
+
+### 92.9 ACheckpoint 继承 APlayerStart
+
+```cpp
+class ACheckpoint : public APlayerStart, public ISaveInterface, public IHighlightInterface
+```
+
+存档点**本身就是出生点**。所以：
+
+- `GetAllActorsOfClass(APlayerStart::StaticClass())` 会把所有 Checkpoint 一起找到（子类也算）
+- 摆一个存档点，同时定义了「碰到它存档」和「从这里读档」
+- 不需要额外维护「存档点 ↔ 出生点」的对照表
+
+**注意：教程的 `ACheckpoint` 在 My_ 项目里不工作**，两个原因：
+
+1. 它 `Cast<AAuraGameModeBase>`，而 My_ 的 GameMode 是 `AMyGameModeBase`。两者都继承 `AGameModeBase`，是**兄弟不是父子** → Cast 永远失败，里面所有存档逻辑不执行
+2. 它判断 `Implements<UPlayerInterface>()`，而 My_ 角色实现的是 `IMy_PlayerInterface` → 返回 false，函数第一行就退出
+
+所以必须自己写 `AMy_Checkpoint`：继承 `APlayerStart`，Cast 到 `AMyGameModeBase`，走 `IMy_PlayerInterface::Execute_SaveProgress`。
+
+### 92.10 ViewModel 里怎么拿 GameInstance
+
+`GetGameInstance()` 是 `AActor` / `UUserWidget` / `UWorld` 的成员，**不是 `UObject` 的**。ViewModel 继承 `UMVVMViewModelBase` → `UObject`，直接调会编译报「无法解析符号」。
+
+| 类 | 有 `GetGameInstance()` |
+|---|---|
+| `AActor`（GameMode / HUD / Character） | 有 |
+| `UUserWidget` | 有 |
+| `UWorld` | 有 |
+| `UObject`（ViewModel / SaveGame / DataAsset） | **没有** |
+
+三种写法：
+
+```cpp
+// ① 借已有的 Actor（推荐：不依赖 Outer 链）
+Cast<UMy_AuraGameInstance>(MyGameMode->GetGameInstance())
+
+// ② 走 GameplayStatics（内部解析 Outer 链找 World）
+UGameplayStatics::GetGameInstance(this)
+
+// ③ 从 World 拿（UObject::GetWorld() 在 ViewModel 上返回 nullptr，不推荐）
+GetWorld()->GetGameInstance()
+```
+
+选 ① 的原因：`MyGameMode` 已经在手上且判过空，不用再解析 Outer 链，意图也更清楚。
+
+`UGameplayStatics::GetGameMode(this)` 能工作，是因为它的参数是 `const UObject* WorldContextObject`，内部会顺着 Outer 链找 World——同一个机制。
+
+### 92.11 引擎原生也支持按 Tag 出生
+
+`FindPlayerStart` 的第一段代码：
+
+```cpp
+if (!IncomingName.IsEmpty())
+{
+	const FName IncomingPlayerStartTag = FName(*IncomingName);
+	for (TActorIterator<APlayerStart> It(World); It; ++It)
+	{
+		if (Start->PlayerStartTag == IncomingPlayerStartTag)
+			return Start;                 // 直接返回，不进 ChoosePlayerStart
+	}
+}
+```
+
+`IncomingName` 来自 URL 的 `?PlayerStart=CP1` 参数。所以这一行就能实现重写 `ChoosePlayerStart` 的全部功能：
+
+```cpp
+UGameplayStatics::OpenLevel(this, FName("AuraMap"), true, TEXT("?PlayerStart=CP1"));
+```
+
+教程没这么用，是因为 `Options` 是裸字符串，参数多了要自己拼、自己转义、自己解析，容易出错。走 GameInstance 至少是类型安全的。
+
+### 92.12 重写 ChoosePlayerStart 的两个副作用
+
+**① PIE 的 Play From Here 失效**
+
+引擎默认实现里：
+
+```cpp
+if (PlayerStart->IsA<APlayerStartPIE>()) { FoundPlayerStart = PlayerStart; break; }
+```
+
+`APlayerStartPIE` 是右键 **Play From Here** 时临时生成的出生点，默认实现永远优先选它。重写后这段被绕过，调试时按 Play From Here，角色还是出现在你指定的点。
+
+**② 不能返回 nullptr**
+
+`FindPlayerStart` 里：
+
+```cpp
+if (BestStart == nullptr)
+{
+	UE_LOG(LogGameMode, Log, TEXT("FindPlayerStart: PATHS NOT DEFINED or NO PLAYERSTART with positive rating"));
+	BestStart = World->GetWorldSettings();   // 退回 0,0,0
+}
+```
+
+所以兜底必须返回一个真实 Actor。日志里出现那条 `PATHS NOT DEFINED` 就说明关卡里一个 PlayerStart 都没有。
+
+### 92.13 一句话总结
+
+> **GameInstance 存「我在哪」，SaveGame 存「我到过哪」。**
+> 前者是打开后者的钥匙，所以钥匙不能锁在箱子里。
+> 出生点标记两头都要有：磁盘上是持久记录，GI 里是给 `ChoosePlayerStart` 的热缓存。

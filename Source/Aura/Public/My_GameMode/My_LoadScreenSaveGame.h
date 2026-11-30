@@ -42,6 +42,10 @@ public:
 	UPROPERTY()
 	FString MapAssetName = FString();
 
+	/* 存档内容：玩家上次停留的出生点标记，读档后决定从哪个 PlayerStart 生成 */
+	UPROPERTY()
+	FName PlayerStartTag = FName();
+
 	/* 存档内容：槽位状态，读档时写回 SlotVM 决定切哪一页 */
 	UPROPERTY()
 	EMy_SaveSlotStatus SlotStatus = EMy_SaveSlotStatus::Vacant;

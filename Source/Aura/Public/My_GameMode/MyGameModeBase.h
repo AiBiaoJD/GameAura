@@ -47,6 +47,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Map Defaults")
 	TSoftObjectPtr<UWorld> DefaultMap;
 
+	/* 新档的默认出生点标记：关卡里的 PlayerStart 要配同名 Tag，匹配不到时也退回它 */
+	UPROPERTY(EditDefaultsOnly, Category="Map Defaults")
+	FName DefaultPlayerStartTag;
+
 	/* 显示名 -> 关卡资产。BeginPlay 会把 DefaultMap 以 DefaultMapName 为 key 塞进来，
 	   蓝图里还可以再加别的关卡（如 "Dungeon" -> 地下城关卡），TravelToMap 靠槽位的地图名在这里查资产 */
 	UPROPERTY(EditDefaultsOnly, Category="Map Defaults")
@@ -57,6 +61,8 @@ public:
 
 	/* 资产名 -> 显示名：在世界里换图后存盘时，把当前关卡的资产名反查成玩家看到的显示名 */
 	FString GetMapNameFromMapAssetName(const FString& MapAssetName) const;
+
+	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 
 protected:
 
