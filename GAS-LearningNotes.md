@@ -1,4 +1,6 @@
 # GAS 架构学习笔记
+
+
 ## 目录
 
 - [一、GAS 启动流程](#一gas-启动流程)
@@ -105,12 +107,13 @@
 +GameplayCueNotifyPaths=/Game/MyBlueprints/AbilitySystem/Enemy/Cue
 ```
 
-`AbilitySystemGlobalsClassName` 指定自定义 Globals 子类（如果有自定义 EffectContext 必须配）。
+`AbilitySystemGlobalsClassName` 指定自定义 Globals 子类（如果有自定义 EffectContext 必须配）。  
 `GameplayCueNotifyPaths` 指定扫描 GameplayCue 蓝图的路径，不在路径里的 Cue 不会被识别。
 
 ---
 
 ## 二、角色生命周期
+
 
 ### 敌人
 
@@ -145,34 +148,36 @@ OnRep_PlayerState() → My_InitAbilityActorInfo()   ← 客户端走这条
 
 ### PossessedBy / OnPossess / UnPossessed
 
-| 函数 | 视角 | 时机 |
-|------|------|------|
-| `PossessedBy` | Pawn | Controller 接管了我 |
-| `OnPossess` | Controller | 我接管了 Pawn |
-| `UnPossessed` | Pawn | Controller 释放了我 |
-| `OnUnPossess` | Controller | 我释放了 Pawn |
+| 函数            | 视角         | 时机              |
+| ------------- | ---------- | --------------- |
+| `PossessedBy` | Pawn       | Controller 接管了我 |
+| `OnPossess`   | Controller | 我接管了 Pawn       |
+| `UnPossessed` | Pawn       | Controller 释放了我 |
+| `OnUnPossess` | Controller | 我释放了 Pawn       |
 
 ---
+
 
 ## 三、GAS 核心模块
 
-| 模块 | 作用 | 自定义 |
-|------|------|--------|
-| **GameplayTags** | 身份证号，所有通信的基本语言 | `FMy_AuraGameplayTags` |
-| **ASC** | 发动机，每个角色一个 | `UMy_AuraAbilitySystemComponent` |
-| **AttributeSet** | 属性表（血/蓝/攻/防），自动复制 | `UMy_AuraAttributeSet` |
-| **GameplayEffect** | 配方，改变属性的方式 | `My_GE_CauseDamage` |
-| **GameplayAbility** | 技能本体 | `UMy_AuraDamageGameplayAbility` |
-| **ExeCalc** | 自定义伤害计算公式 | `My_ExeCalc_Damage` |
-| **MMC** | 属性推导（如 MaxHealth = Vigor×10 + 100） | `My_MMC_MaxHealth` |
-| **EffectContext** | 伤害携带的额外数据包 | `FMY_AuraGamePlayEffectContext` |
-| **GameplayCue** | 特效/音效，Tag 映射到蓝图 | `GC_FireBlast` |
-| **AbilityTask** | 异步等待节点 | `PlayMontageAndWait`, `WaitGameplayEvent` |
-| **GameplayEvent** | Ability 内部信号（AnimNotify→逻辑） | `Montage.Attack.1` |
-| **Cost/Cooldown** | 消耗和冷却，本质也是 GE | `GE_Cost_FireBlast` |
-| **AbilitySystemGlobals** | 全局工厂 + Cue 路径 | `UMyAbilitySystemGlobals` |
+| 模块                       | 作用                                 | 自定义                                       |
+| ------------------------ | ---------------------------------- | ----------------------------------------- |
+| **GameplayTags**         | 身份证号，所有通信的基本语言                     | `FMy_AuraGameplayTags`                    |
+| **ASC**                  | 发动机，每个角色一个                         | `UMy_AuraAbilitySystemComponent`          |
+| **AttributeSet**         | 属性表（血/蓝/攻/防），自动复制                  | `UMy_AuraAttributeSet`                    |
+| **GameplayEffect**       | 配方，改变属性的方式                         | `My_GE_CauseDamage`                       |
+| **GameplayAbility**      | 技能本体                               | `UMy_AuraDamageGameplayAbility`           |
+| **ExeCalc**              | 自定义伤害计算公式                          | `My_ExeCalc_Damage`                       |
+| **MMC**                  | 属性推导（如 MaxHealth = Vigor×10 + 100） | `My_MMC_MaxHealth`                        |
+| **EffectContext**        | 伤害携带的额外数据包                         | `FMY_AuraGamePlayEffectContext`           |
+| **GameplayCue**          | 特效/音效，Tag 映射到蓝图                    | `GC_FireBlast`                            |
+| **AbilityTask**          | 异步等待节点                             | `PlayMontageAndWait`, `WaitGameplayEvent` |
+| **GameplayEvent**        | Ability 内部信号（AnimNotify→逻辑）        | `Montage.Attack.1`                        |
+| **Cost/Cooldown**        | 消耗和冷却，本质也是 GE                      | `GE_Cost_FireBlast`                       |
+| **AbilitySystemGlobals** | 全局工厂 + Cue 路径                      | `UMyAbilitySystemGlobals`                 |
 
 ---
+
 
 ## 四、一次攻击的完整数据流
 
@@ -216,7 +221,7 @@ Ability::ActivateAbility()
 
 ### MMC — 属性推导
 
-**适用**：值需要从属性动态计算（如 MaxHealth = Vigor×10 + 100）。
+**适用**：值需要从属性动态计算（如 MaxHealth = Vigor×10 + 100）。  
 **复制：结果就是 Attribute 值本身，自动复制。**
 
 ```cpp
@@ -297,12 +302,12 @@ Client  = 表现权（UI/特效/音效）
 
 ## 八、C++ 与蓝图的职责分工
 
-| C++ | 蓝图 |
-|-----|------|
-| 数据结构定义（EffectContext、AttributeSet） | 能力流程（Montage→Wait→伤害→End） |
-| 复杂计算（ExeCalc、MMC） | 节点连线/时序/条件分支 |
-| 网络序列化（NetSerialize） | 数值配置（DamageEffectClass 选取） |
-| 蓝图可调的工具函数（GetSpawnLocations） | 策划快速迭代，不用改 C++ |
+| C++                                | 蓝图                         |
+| ---------------------------------- | -------------------------- |
+| 数据结构定义（EffectContext、AttributeSet） | 能力流程（Montage→Wait→伤害→End）  |
+| 复杂计算（ExeCalc、MMC）                  | 节点连线/时序/条件分支               |
+| 网络序列化（NetSerialize）                | 数值配置（DamageEffectClass 选取） |
+| 蓝图可调的工具函数（GetSpawnLocations）       | 策划快速迭代，不用改 C++             |
 
 **GAS 设计哲学**：C++ 做引擎，蓝图做配表 + 流程。UGameplayAbility 基类是纯框架，不包含任何伤害/治疗逻辑。
 
@@ -310,12 +315,12 @@ Client  = 表现权（UI/特效/音效）
 
 ## 九、BlueprintCallable vs BlueprintPure
 
-| | Callable | Pure |
-|------|:--:|:--:|
-| 执行引脚 | 有白色 Execute ▶ | 无，直接数据连线 |
-| 副作用 | 可以有 | 不应有 |
-| 节点颜色 | 蓝色 | 绿色 |
-| 例子 | `GetSpawnLocations()`（做 LineTrace） | `GetRandomMinionClass()`（纯取值） |
+|      |              Callable              |              Pure             |
+| ---- | :--------------------------------: | :---------------------------: |
+| 执行引脚 |            有白色 Execute ▶           |            无，直接数据连线           |
+| 副作用  |                 可以有                |              不应有              |
+| 节点颜色 |                 蓝色                 |               绿色              |
+| 例子   | `GetSpawnLocations()`（做 LineTrace） | `GetRandomMinionClass()`（纯取值） |
 
 ---
 
@@ -336,8 +341,6 @@ Client  = 表现权（UI/特效/音效）
 4. **GBK 编码**：C++ 文件是 GBK，不能直接用 Edit/sed 改中文注释
 5. **单例模式的 GameplayTags**：同一个 Tag 注册两次会导致冲突
 
-
-
 ## 十二、UI 架构：HUD → WidgetController → Widget（完整版）
 
 ### 核心分层
@@ -350,7 +353,7 @@ Client  = 表现权（UI/特效/音效）
 
 ### 为什么需要中间层（委托桥接）
 
-GAS 内置 `GetGameplayAttributeValueChangeDelegate` 返回 **C++ 原生多播委托**（DECLARE_MULTICAST_DELEGATE），蓝图不能直接绑定。
+GAS 内置 `GetGameplayAttributeValueChangeDelegate` 返回 **C++ 原生多播委托**（DECLARE_MULTICAST_DELEGATE），蓝图不能直接绑定。  
 必须用 WidgetController 将 C++ 原生委托 → `BlueprintAssignable` 动态委托。
 
 ```
@@ -358,6 +361,7 @@ ASC 原生委托（蓝图不可见）
   → AddLambda → OnHealthChanged.Broadcast(Data.NewValue)
     → 蓝图 Bind Event → SetPercent/SetText
 ```
+
 
 ### 继承层级
 
@@ -381,25 +385,24 @@ UUserWidget
       \ BP 子类: My_BP_OverlayWidget, My_WBP_EnemyHealthBar
 ```
 
+
 ### 玩家完整流程
 
 #### 初始化阶段
 
-1. **PlayerState 构造**（My_AuraPlayerState.cpp:15-20）
+1. **PlayerState 构造**（My_AuraPlayerState.cpp:15-20）  
    `CreateDefaultSubobject<ASC>` + `CreateDefaultSubobject<AS>`，所有属性初值 = 0
-
-2. **PossessedBy / OnRep_PlayerState**（Aura_Character.cpp:33/49）
+2. **PossessedBy / OnRep_PlayerState**（Aura_Character.cpp:33/49）  
    → `My_InitAbilityActorInfo()`
    - `InitAbilityActorInfo(PlayerState, this)`（:67）告诉 ASC Owner=PS, Avatar=Character
    - `AbilityActorInfoSet()`（:70）绑 GE 应用回调 → RPC（只影响消息 UI）
    - 从 PS 拷贝 ASC/AS 指针（:73-74）
    - **`HUD->InitOverlay(PC, PS, ASC, AS)`（:85）** ← 关键入口
    - `InitializeDefaultAttribute()`（:91）应用初始 GE
-
 3. **HUD::InitOverlay()**（My_AuraHUD.cpp:33-54）：
    - `CreateWidget` 创建 Widget（:39）
    - `GetOverlayWidgetController` 创建 Controller → `BindCallbacksToDependencies()` 绑定 ASC 委托（:16）
-   - `Widget->SetWidgetController(OWC)` 关联 Widget 与 Controller（:47）
+   - `Widget->SetWidgetController(OWC)` 关联 Widget 与 Controller（:47）  
      → 触发蓝图 `WidgetControllerSet()` 事件，蓝图里 Bind Event
    - `BroadcastInitiaValues()` 推送当前值（:50）
 
@@ -409,7 +412,6 @@ UUserWidget
 2. GAS 内部触发 `GetGameplayAttributeValueChangeDelegate`
 3. WidgetController Lambda 收到 → `OnHealthChanged.Broadcast(NewValue)`（My_OverlayWidgetController.cpp:29）
 4. Widget 蓝图收到 → 更新血条/文字
-
 5. `PostGameplayEffectExecute()`（AS.cpp:104）
    - 处理 IncomingDamage → SetHealth → 可能再次触发委托
    - 致死判定：`CombatInterface->Die()`
@@ -447,30 +449,32 @@ UUserWidget
    OnMaxHealthChanged.Broadcast(当前值)  :135
 ```
 
+
 ### 玩家 vs 敌人对比
 
-| | 玩家 | 敌人 |
-|---|---|---|
-| ASC/AS 位置 | PlayerState（跨关卡存活） | Character 自身 CreateDefaultSubobject |
-| WidgetController | UMy_OverlayWidgetController（独立 UObject） | AEnemy_Characte 自身（this） |
-| 委托绑定 | BindCallbacksToDependencies() | BeginPlay 里手写 Lambda |
-| HUD | AMy_AuraHUD 管理 | 无（WidgetComponent 直接挂角色上） |
-| 委托声明 | OverlayWidgetController.h:52-61 | Enemy_Characte.h:41-45（同一类型） |
-| 调用时机 | PossessedBy / OnRep_PlayerState | BeginPlay |
+|                  | 玩家                                      | 敌人                                  |
+| ---------------- | --------------------------------------- | ----------------------------------- |
+| ASC/AS 位置        | PlayerState（跨关卡存活）                      | Character 自身 CreateDefaultSubobject |
+| WidgetController | UMy_OverlayWidgetController（独立 UObject） | AEnemy_Characte 自身（this）            |
+| 委托绑定             | BindCallbacksToDependencies()           | BeginPlay 里手写 Lambda                |
+| HUD              | AMy_AuraHUD 管理                          | 无（WidgetComponent 直接挂角色上）           |
+| 委托声明             | OverlayWidgetController.h:52-61         | Enemy_Characte.h:41-45（同一类型）        |
+| 调用时机             | PossessedBy / OnRep_PlayerState         | BeginPlay                           |
+
 
 ### 所有委托速查
 
-| 委托 | 类型 | 定义位置 | 触发者 | 绑定者 |
-|------|------|---------|-------|-------|
-| GetGameplayAttributeValueChangeDelegate | C++ 原生 | GAS 内置 | ASC 内部自动 | WidgetController 的 AddLambda |
-| OnHealthChanged | BlueprintAssignable | OverlayWidgetController.h:52 | WidgetController/Enemy | Widget 蓝图 WidgetControllerSet |
-| EffectAssetTags | C++ 原生 | My_AuraASC.h | ClientEffectApplied RPC | OverlayWidgetController Lambda |
-| OnMessageWidgetRow | BlueprintAssignable | OverlayWidgetController.h:64 | OverlayWidgetController | 消息 Widget 蓝图 |
-| OnAttributeInfo | BlueprintAssignable | AttributeMenuWidgetController.h:30 | AttributeMenuWidgetController | 属性面板 Widget 蓝图 |
+| 委托                                      | 类型                  | 定义位置                               | 触发者                           | 绑定者                            |
+| --------------------------------------- | ------------------- | ---------------------------------- | ----------------------------- | ------------------------------ |
+| GetGameplayAttributeValueChangeDelegate | C++ 原生              | GAS 内置                             | ASC 内部自动                      | WidgetController 的 AddLambda   |
+| OnHealthChanged                         | BlueprintAssignable | OverlayWidgetController.h:52       | WidgetController/Enemy        | Widget 蓝图 WidgetControllerSet  |
+| EffectAssetTags                         | C++ 原生              | My_AuraASC.h                       | ClientEffectApplied RPC       | OverlayWidgetController Lambda |
+| OnMessageWidgetRow                      | BlueprintAssignable | OverlayWidgetController.h:64       | OverlayWidgetController       | 消息 Widget 蓝图                   |
+| OnAttributeInfo                         | BlueprintAssignable | AttributeMenuWidgetController.h:30 | AttributeMenuWidgetController | 属性面板 Widget 蓝图                 |
 
 ### WidgetController 四个参数
 
-`FMY_WidgetControllerParams` 打包 PC, PS, ASC, AS。当前**实际只用到了 ASC 和 AS**。
+`FMY_WidgetControllerParams` 打包 PC, PS, ASC, AS。当前**实际只用到了 ASC 和 AS**。  
 PC 和 PS 是预留的（读玩家等级、控制输入等），存了但未使用。
 
 ### 为什么不能在 BeginPlay 初始化 UI
@@ -488,16 +492,17 @@ PC 和 PS 是预留的（读玩家等级、控制输入等），存了但未使�
 ④ PostGameplayEffectExecute(Data)          — IncomingDamage / SetHealth（可能再次触发②）
 ```
 
+
 ### GAS 上下文结构速查
 
-| 结构 | 一句话 | 位置 |
-|------|--------|------|
-| FAbilityActorInfo | ASC 的 "我是谁"（Owner, Avatar, PC） | ASC 内部 |
-| FGameplayEffectContext | GE 的 "谁打的"（Instigator, HitResult） | GE Spec 内部 |
-| FGameplayEffectSpec | GE 完整数据包（等级、Tag、Modifiers、Context） | 应用 GE 时 |
+| 结构                             | 一句话                                              | 位置                        |
+| ------------------------------ | ------------------------------------------------ | ------------------------- |
+| FAbilityActorInfo              | ASC 的 "我是谁"（Owner, Avatar, PC）                   | ASC 内部                    |
+| FGameplayEffectContext         | GE 的 "谁打的"（Instigator, HitResult）                | GE Spec 内部                |
+| FGameplayEffectSpec            | GE 完整数据包（等级、Tag、Modifiers、Context）               | 应用 GE 时                   |
 | FGameplayEffectModCallbackData | PostGE 回调参数（EffectSpec + EvaluatedData + Target） | PostGameplayEffectExecute |
-| FMy_EffectProperties | 从上面提取的简化版（Source/Target 角色+ASC） | AS.cpp:176 |
-| FOnAttributeChangeData | 属性变了多少（OldValue, NewValue, Attribute） | Lambda 参数 Data.NewValue |
+| FMy_EffectProperties           | 从上面提取的简化版（Source/Target 角色+ASC）                  | AS.cpp:176                |
+| FOnAttributeChangeData         | 属性变了多少（OldValue, NewValue, Attribute）            | Lambda 参数 Data.NewValue   |
 
 ### TSubclassOf vs TObjectPtr
 
@@ -518,6 +523,7 @@ TObjectPtr<UMy_AuraUserWidget> OverlayWidget;         // 蛋糕：运行时 Crea
 ### MVVM 简介
 
 Model-View-ViewModel，UE5.5 成熟。把手动委托翻译自动化：
+
 - 变量标记 `FieldNotify` → 引擎自动通知
 - Widget 属性右键 Create Binding → 选 ViewModel 变量
 - 不需要自定义委托、不需要 Lambda 转发、不需要 BroadcastInitiaValues
@@ -525,9 +531,10 @@ Model-View-ViewModel，UE5.5 成熟。把手动委托翻译自动化：
 
 ### 初始值推送的必要性
 
-`GetGameplayAttributeValueChangeDelegate` 只在值**变化**时触发。初始化时属性已是 100，
-Widget 绑定时不会收到回调。所以必须手动 `BroadcastInitiaValues()` 推一次当前值。
+`GetGameplayAttributeValueChangeDelegate` 只在值**变化**时触发。初始化时属性已是 100，  
+Widget 绑定时不会收到回调。所以必须手动 `BroadcastInitiaValues()` 推一次当前值。  
 `BindCallbacksToDependencies` = 管线（管将来），`BroadcastInitiaValues` = 快照（推当前）。
+
 
 ### 两种调用时机模式
 
@@ -564,12 +571,12 @@ Menu 是按需打开的面板，HUD 只负责创建 Controller + 绑回调。`Br
 
 ## 十三、virtual vs BlueprintNativeEvent vs BlueprintImplementableEvent vs BlueprintCallable
 
-| 关键字 | C++ 默认实现 | BP 可调 | BP 可覆盖 | 适用场景 |
-|--------|:-----------:|:------:|:--------:|---------|
-|  | ✅ 有 | ✅ | ❌ | 逻辑固定，所有类型一样 |
-|  | ✅ 有() | ✅ | ✅ | C++ 给默认，BP 可选覆盖 |
-|  | ❌ 无 | ✅ | ✅(必须) | 纯表现层，C++ 不管 |
-| 无 UFUNCTION 的  | ✅ 或  | ❌ | ✅(C++子类) | 纯 C++ 内部调用 |
+| 关键字           | C++ 默认实现 | BP 可调 |  BP 可覆盖  | 适用场景            |
+| ------------- | :------: | :---: | :------: | --------------- |
+|               |    ✅ 有   |   ✅   |     ❌    | 逻辑固定，所有类型一样     |
+|               |   ✅ 有()  |   ✅   |     ✅    | C++ 给默认，BP 可选覆盖 |
+|               |    ❌ 无   |   ✅   |   ✅(必须)  | 纯表现层，C++ 不管     |
+| 无 UFUNCTION 的 |    ✅ 或   |   ❌   | ✅(C++子类) | 纯 C++ 内部调用      |
 
 **核心区别**： = C++ 子类可重写， = BP 子类也可重写。UE 的 UFUNCTION 会自动生成 virtual，所以接口函数不加 virtual 也是虚函数。
 
@@ -585,16 +592,14 @@ Menu 是按需打开的面板，HUD 只负责创建 Controller + 绑回调。`Br
 
 C++ 对象在内存中是一段连续字节，父类成员在前，子类成员在后。BP 编译时记的是**硬偏移量**而非属性名。
 
-
-
 ### 为什么有时 Live Coding 可以，有时不行
 
-| 能 Hot Reload | 不能（必须重启编辑器） |
-|--------------|---------------------|
-| 函数体  修改 | 增删 UPROPERTY |
-| 新增未被引用的属性 | 增删 UFUNCTION / 虚函数 |
-| Tag 增删 | 修改类继承层级 |
-| | **基类改动**（所有子类 CDO 全脏） |
+| 能 Hot Reload | 不能（必须重启编辑器）           |
+| ------------ | --------------------- |
+| 函数体  修改      | 增删 UPROPERTY          |
+| 新增未被引用的属性    | 增删 UFUNCTION / 虚函数    |
+| Tag 增删       | 修改类继承层级               |
+|              | **基类改动**（所有子类 CDO 全脏） |
 
 **根因**：Live Coding 只 patch 内存中的 C++ 类，不重建 BP 的 CDO。类布局变化时 CDO 里的旧偏移量指向错误位置，导致"missing property"。
 
@@ -611,24 +616,23 @@ C++ 对象在内存中是一段连续字节，父类成员在前，子类成员�
 1. **调用方不关心你是谁，只关心你能做什么**
    - ExeCalc 读等级：
    - 比  强——不依赖具体类
-
 2. **完全不相关的类型共享同一个行为**
    - 角色、木桶、可破坏门都需要 ，但不可能共享一个基类
-
 3. **蓝图避免 Cast 地狱**
-   -  vs 每个类型写一个分支
+   - vs 每个类型写一个分支
 
 ### 什么时候不用接口
 
 接口**不能有成员变量、不能有非虚函数体、不能有构造函数逻辑**。数据（ASC, AttributeSet）和通用逻辑（InitAbilityActorInfo）必须放基类。
 
-
-
 ### 接口两种声明方式的影响
 
 # 0 "<stdin>"
+
 # 0 "<built-in>"
+
 # 0 "<command-line>"
+
 # 1 "<stdin>"
 
 ### GAS 项目不一定需要额外伤害接口
@@ -645,11 +649,11 @@ UE 内置的  已经提供 。只要所有会受伤的东西都挂 ASC， 通过
 
 ### 三种策略
 
-| 策略 | 实例 | 生命周期 | 变量持久化 | 能用 EndAbility？ |
-|------|------|---------|-----------|:--:|
-| `NoInstancing` | 无，跑在 CDO 上 | 永久(CDO) | N/A | ❌ |
-| `InstancedPerExecution` | 每次激活新建 UObject | 新实例，旧实例挂起 | ❌ 天然归零 | ✅ 调不调都能再激活 |
-| `InstancedPerActor` | 每个 Actor 一个 | 跟 Actor 同寿 | ✅ 保留上次值 | **必须调**，否则不允许多次激活 |
+| 策略                      | 实例             | 生命周期       | 变量持久化   |   能用 EndAbility？  |
+| ----------------------- | -------------- | ---------- | ------- | :---------------: |
+| `NoInstancing`          | 无，跑在 CDO 上     | 永久(CDO)    | N/A     |         ❌         |
+| `InstancedPerExecution` | 每次激活新建 UObject | 新实例，旧实例挂起  | ❌ 天然归零  |     ✅ 调不调都能再激活    |
+| `InstancedPerActor`     | 每个 Actor 一个    | 跟 Actor 同寿 | ✅ 保留上次值 | **必须调**，否则不允许多次激活 |
 
 ### ASC 内部视角
 
@@ -708,7 +712,6 @@ A 和 B 各自独立，互不干扰。**教程用 `InstancedPerExecution` + Fals
 
 **选择建议**：如果 GA 需要绑 delegate 等异步回调，两种策略都可以——`InstancedPerExecution` 更省事（变量自动归零、不需要 EndAbility），`InstancedPerActor` 适合需要跨激活持久保存状态的场景。
 
-
 ---
 
 ## 十七、Lyra 武器射击流程与 GAS 预测机制
@@ -720,50 +723,49 @@ A 和 B 各自独立，互不干扰。**教程用 `InstancedPerExecution` + Fals
 C++ 构造函数中设置的四个属性（Lyra 的  基类）：
 
 # 0 "<stdin>"
+
 # 0 "<built-in>"
+
 # 0 "<command-line>"
+
 # 1 "<stdin>"
 
-| 配置 | 含义 | Lyra 选择 |
-|------|------|-----------|
-| ReplicationPolicy | Ability Spec 要不要复制到客户端 | ReplicateNo（GiveAbility 提前授权） |
-| InstancingPolicy | 每次激活 new 还是复用 | InstancedPerActor（需要存成员变量） |
-| NetExecutionPolicy | Ability 代码在哪端执行 | **LocalPredicted**（两端都跑） |
-| NetSecurityPolicy | 谁有权发起激活 | ClientOrServer（玩家按鼠标发起） |
+| 配置                 | 含义                     | Lyra 选择                       |
+| ------------------ | ---------------------- | ----------------------------- |
+| ReplicationPolicy  | Ability Spec 要不要复制到客户端 | ReplicateNo（GiveAbility 提前授权） |
+| InstancingPolicy   | 每次激活 new 还是复用          | InstancedPerActor（需要存成员变量）    |
+| NetExecutionPolicy | Ability 代码在哪端执行        | **LocalPredicted**（两端都跑）      |
+| NetSecurityPolicy  | 谁有权发起激活                | ClientOrServer（玩家按鼠标发起）       |
 
 ### 17.2 GAS 预测覆盖范围
 
 GAS 预测只覆盖  内通过 ASC API 做的操作：
 
-
-
-**本质**：GAS 预测 = 客户端提前改 Attribute 值，等服务器 Attribute 复制回来比对，不一致就自动回滚。
+**本质**：GAS 预测 = 客户端提前改 Attribute 值，等服务器 Attribute 复制回来比对，不一致就自动回滚。  
 Actor 生成不在预测范围内，UActorChannel 只做"服务器生成 → 自动复制到客户端"。
 
 ### 17.3 Lyra 完整开枪流程（自动步枪）
-
-
 
 ### 17.4 为什么 Lyra 用 Hitscan 而不是投射物
 
 **Hitscan** = 瞬时射线检测（LineTrace），弹道飞行时间 = 0ms。
 
-GAS 预测模型天然适配瞬时操作：开枪 → 0ms 命中 → Apply GE → GAS 预测接管。
+GAS 预测模型天然适配瞬时操作：开枪 → 0ms 命中 → Apply GE → GAS 预测接管。  
 投射物有"飞行中"状态（300ms），这段时间 GAS 帮不了你——弹道预测、碰撞预测都得自己写。
 
-Lyra 不做投射物不是偷懒，是刻意回避了投射物预测的复杂性。
+Lyra 不做投射物不是偷懒，是刻意回避了投射物预测的复杂性。  
 如果 Lyra 要做火箭筒，需要上"Client-Fakey, Server Auth"方案。
 
 ### 17.5 客户端预测 vs 服务器权威
 
-| | Lyra Hitscan | My_版（投射物） | Client-Fakey（工业PvP） |
-|---|---|---|---|
-| 弹道 Actor | 无 | 有 | 有（3类：Client/Server/Sim） |
-| bReplicates | — | true | **false**（都不复制） |
-| 客户端感知延迟 | 0ms | ≈RTT/2 | 0ms（本地假弹） |
-| 特效播放 | 本地直接播 | Multicast RPC | 各端独立播 |
-| 伤害 | 服务器 Apply GE | 服务器 Apply GE | 服务器 Apply GE |
-| 适用 | PvP 射击 | PvE ARPG | PvP 弹道武器 |
+|             | Lyra Hitscan | My_版（投射物）     | Client-Fakey（工业PvP）     |
+| ----------- | ------------ | ------------- | ----------------------- |
+| 弹道 Actor    | 无            | 有             | 有（3类：Client/Server/Sim） |
+| bReplicates | —            | true          | **false**（都不复制）         |
+| 客户端感知延迟     | 0ms          | ≈RTT/2        | 0ms（本地假弹）               |
+| 特效播放        | 本地直接播        | Multicast RPC | 各端独立播                   |
+| 伤害          | 服务器 Apply GE | 服务器 Apply GE  | 服务器 Apply GE            |
+| 适用          | PvP 射击       | PvE ARPG      | PvP 弹道武器                |
 
 ### 17.6 My_版 HasAuthority() 是否多余
 
@@ -780,6 +782,7 @@ Lyra 不做投射物不是偷懒，是刻意回避了投射物预测的复杂性
 Lyra 新增：GameplayTag 匹配 + 三个数组（Pressed/Held/Released）+ 激活策略枚举 + ProcessAbilityInput。
 
 排队原因：
+
 1. 防止同帧按下+松开导致 WaitInputRelease 丢失
 2. 保证 InputPressed 标记在 TryActivateAbility 之前设置
 3. 统一"激活新实例 vs 传事件给已激活实例"的判断入口
@@ -788,13 +791,11 @@ Lyra 新增：GameplayTag 匹配 + 三个数组（Pressed/Held/Released）+ 激�
 
 一次开枪涉及 2 条 GAS 内置 RPC：
 
-
-
 Attribute 复制是 UActorChannel 的一部分，不是独立 RPC。
 
 ### 17.9 Lyra 的 UnconfirmedHitMarkers
 
-Lyra 自定义的命中标记预测系统——客户端 Trace 命中后立刻显示"命中标记"UI，
+Lyra 自定义的命中标记预测系统——客户端 Trace 命中后立刻显示"命中标记"UI，  
 等服务器 ClientConfirmTargetData 回来后清理或撤回。和 GAS 伤害预测是两套独立系统。
 
 ### 17.10 选择建议
@@ -811,12 +812,12 @@ Lyra 自定义的命中标记预测系统——客户端 Trace 命中后立刻�
 
 项目中存在两条 UI 数据流，复杂度不同：
 
-| | 属性变化（健康/法力） | 能力信息（图标/输入绑定） |
-|---|---|---|
-| 委托数量 | 2 个 | 3 个 |
-| 数据性质 | **持续流**（GE 随时修改属性） | **一次性事件**（GiveAbility 只调一次） |
-| 监听方式 | 系统内置，永久监听 | 自己写，需处理时序竞态 |
-| 复杂度来源 | 翻译层（Tag→Widget 数据格式） | 时序竞态 + 翻译层 |
+|       | 属性变化（健康/法力）          | 能力信息（图标/输入绑定）               |
+| ----- | -------------------- | --------------------------- |
+| 委托数量  | 2 个                  | 3 个                         |
+| 数据性质  | **持续流**（GE 随时修改属性）   | **一次性事件**（GiveAbility 只调一次） |
+| 监听方式  | 系统内置，永久监听            | 自己写，需处理时序竞态                 |
+| 复杂度来源 | 翻译层（Tag→Widget 数据格式） | 时序竞态 + 翻译层                  |
 
 ### 18.2 属性变化：2 委托 = 工业标准
 
@@ -870,11 +871,11 @@ Widget 接收 OnAbilityInfo → 更新 UI
 
 ### 18.4 三个委托的职责
 
-| 委托 | 方向 | 类型 | 职责 |
-|---|---|---|---|
-| `OnAbilityGiven` | M→C | 多播 | 时钟信号——解决"谁先谁后"的时序问题 |
+| 委托                   | 方向  | 类型 | 职责                                 |
+| -------------------- | --- | -- | ---------------------------------- |
+| `OnAbilityGiven`     | M→C | 多播 | 时钟信号——解决"谁先谁后"的时序问题                |
 | `Fmy_ForEachAbility` | M→C | 单播 | 回调参数——安全遍历（FScopedAbilityListLock） |
-| `OnAbilityInfo` | C→W | 多播 | 翻译层——组装好的 AbilityInfo 传给 Widget |
+| `OnAbilityInfo`      | C→W | 多播 | 翻译层——组装好的 AbilityInfo 传给 Widget    |
 
 单播委托用 `Execute` 不用 `Broadcast` 的原因：单播只有一个接收者，`Bind` + `Execute` 语义更准确。
 
@@ -913,12 +914,12 @@ UE5.1 有 `UMVVMViewModelBase`，但 GAS 项目几乎没人用——GAS 委托�
 
 ### 18.7 委托速查
 
-| | 单播 | 多播 |
-|---|---|---|
-| 声明 | `DECLARE_DELEGATE` | `DECLARE_MULTICAST_DELEGATE` |
-| 绑定 | `BindStatic / BindUObject / BindLambda` | `Add / AddUObject / AddDynamic` |
-| 调用 | `Execute()` / `ExecuteIfBound()` | `Broadcast()` |
-| 接收者 | 1 个 | N 个 |
+|     | 单播                                      | 多播                              |
+| --- | --------------------------------------- | ------------------------------- |
+| 声明  | `DECLARE_DELEGATE`                      | `DECLARE_MULTICAST_DELEGATE`    |
+| 绑定  | `BindStatic / BindUObject / BindLambda` | `Add / AddUObject / AddDynamic` |
+| 调用  | `Execute()` / `ExecuteIfBound()`        | `Broadcast()`                   |
+| 接收者 | 1 个                                     | N 个                             |
 
 ### 18.8 RAII 锁
 
@@ -950,11 +951,11 @@ for (...) { ... }
 
 ### 19.2 三层映射关系
 
-| 层 | 做什么 | 代码位置 |
-|---|---|---|
-| **InputConfig** | 物理按键 → InputTag | `AuraInputConfig.h:11-20`，`FAuraInputAction` 结构体 |
-| **ASC 匹配** | InputTag → AbilitySpec | `AuraAbilitySystemComponent.cpp:95-110`，`AbilityInputTagHeld()` |
-| **UI 槽位** | AbilitySpec → InputTag（反过来读） | `My_OverlayWidgetController.cpp:91-107`，`GetInputTagFromAbilitySpec()` |
+| 层               | 做什么                          | 代码位置                                                                   |
+| --------------- | ---------------------------- | ---------------------------------------------------------------------- |
+| **InputConfig** | 物理按键 → InputTag              | `AuraInputConfig.h:11-20`，`FAuraInputAction` 结构体                       |
+| **ASC 匹配**      | InputTag → AbilitySpec       | `AuraAbilitySystemComponent.cpp:95-110`，`AbilityInputTagHeld()`        |
+| **UI 槽位**       | AbilitySpec → InputTag（反过来读） | `My_OverlayWidgetController.cpp:91-107`，`GetInputTagFromAbilitySpec()` |
 
 ### 19.3 StartupInputTag 写入时机
 
@@ -993,6 +994,7 @@ void UAuraAbilitySystemComponent::AssignSlotToAbility(FGameplayAbilitySpec& Spec
 
 本质都是操作 `DynamicAbilityTags`——ASC 匹配逻辑不关心标签是静态写的还是运行时换的，只认标签本身。
 
+
 ### 19.5 UI 读取能力信息
 
 ```cpp
@@ -1013,6 +1015,7 @@ void UMy_OverlayWidgetController::OnInitializeStartupAbilities(UMy_AuraAbilitySy
 ```
 
 两个方向用同一个 InputTag 做键：
+
 - **正方向**：按键 → InputTag → 激活能力
 - **反方向**：AbilitySpec → DynamicAbilityTags → 读 InputTag → UI 槽位显示
 
@@ -1066,6 +1069,7 @@ void AAuraPlayerController::AbilityInputTagHeld(FGameplayTag InputTag)
 
 > 2026-06-30，深入 CommitAbility 流程、GE 五大 Tag 容器、能力网络配置实践
 
+
 ### 20.1 CommitAbility 完整流程
 
 `UGameplayAbility::CommitAbility()` 是能力的"最终审核关卡"：
@@ -1093,11 +1097,11 @@ bool UGameplayAbility::CommitAbility(...)
 
 **CommitCheck 内部三道关卡**：
 
-| 检查项 | 源码函数 | 说明 |
-|--------|---------|------|
-| 冷却检查 | `CheckCooldown()` | `ASC->HasAnyMatchingGameplayTags(CooldownTags)` → 有 Tag = 冷却中 = 失败 |
-| 资源检查 | `CheckCost()` | 当前属性值是否 ≥ Cost 所需（如 Mana ≥ 30） |
-| Tag 条件 | `DoesAbilitySatisfyTagRequirements()` | Ability Tag 是否被 Block 禁用 |
+| 检查项    | 源码函数                                  | 说明                                                                 |
+| ------ | ------------------------------------- | ------------------------------------------------------------------ |
+| 冷却检查   | `CheckCooldown()`                     | `ASC->HasAnyMatchingGameplayTags(CooldownTags)` → 有 Tag = 冷却中 = 失败 |
+| 资源检查   | `CheckCost()`                         | 当前属性值是否 ≥ Cost 所需（如 Mana ≥ 30）                                     |
+| Tag 条件 | `DoesAbilitySatisfyTagRequirements()` | Ability Tag 是否被 Block 禁用                                           |
 
 **CommitExecute 内部**：
 
@@ -1142,11 +1146,11 @@ ApplyCooldown() → ASC->ApplyGameplayEffectToSelf(CooldownGE, Duration=5.0)
 
 ### 20.3 为什么冷却用 Duration GE 而不是 Instant
 
-| GE 策略 | 施加 | 移除 | 冷却结果 |
-|---------|------|------|----------|
-| Instant | 瞬间加 Tag | 瞬间移除 | ❌ 冷却 0 秒，等于没冷却 |
-| Duration | 加 Tag | N 秒后**自动移除** | ✅ 冷却时间内 Tag 持续存在 |
-| Infinite | 加 Tag | **永久不自动移除** | ❌ 冷却永不结束，需手动 Remove |
+| GE 策略    | 施加      | 移除           | 冷却结果                |
+| -------- | ------- | ------------ | ------------------- |
+| Instant  | 瞬间加 Tag | 瞬间移除         | ❌ 冷却 0 秒，等于没冷却      |
+| Duration | 加 Tag   | N 秒后**自动移除** | ✅ 冷却时间内 Tag 持续存在    |
+| Infinite | 加 Tag   | **永久不自动移除**  | ❌ 冷却永不结束，需手动 Remove |
 
 Duration 完美匹配"挂 Tag N 秒 → 自动消失"的需求。GE 的 Duration 值 = 冷却秒数。
 
@@ -1166,22 +1170,24 @@ GEHandle = ApplyGameplayEffectToOwner(CooldownGE, Level);
 SetGameplayEffectDuration(GEHandle, Duration);  // 用这个值覆盖 GE 的 Duration
 ```
 
+
 ### 20.5 GE 五大 Tag 容器各司其职
 
-| 容器 | 作用对象 | 施加时 | 移除时 | 典型用途 |
-|------|---------|--------|--------|---------|
-| **GrantedTagsAdded** | 目标 ASC | 授予 Tag 到目标 OwnedTags | — | ✅ **冷却**、Buff 标记、状态标签 |
-| **GrantedTagsRemoved** | 目标 ASC | — | 撤销 OwnedTags 中对应 Tag | 显式声明"该带走什么" |
-| **AssetTags** | GE 自身 | 给 GE 贴身份标签 | — | 让其他 GE 的 RemoveEffectsWithTags 能匹配到它 |
-| **ApplicationTagReq** | 目标 ASC Tag | **前置条件**：必须有/必须没有指定 Tag | — | "必须先中毒才能点燃" |
-| **OngoingTagReq** | 目标 ASC Tag | **维持条件**：不满足就暂停效果 | 条件恢复后自动恢复 | "必须离地才有飞行加速" |
-| **RemoveEffectsWithTags** | 目标身上匹配的 GE | **先清场**：移除 AssetTags 匹配的所有活跃 GE | — | 解药移除所有毒系 Debuff、同类 Buff 替换 |
+| 容器                        | 作用对象       | 施加时                             | 移除时                  | 典型用途                                 |
+| ------------------------- | ---------- | ------------------------------- | -------------------- | ------------------------------------ |
+| **GrantedTagsAdded**      | 目标 ASC     | 授予 Tag 到目标 OwnedTags            | —                    | ✅ **冷却**、Buff 标记、状态标签                |
+| **GrantedTagsRemoved**    | 目标 ASC     | —                               | 撤销 OwnedTags 中对应 Tag | 显式声明"该带走什么"                          |
+| **AssetTags**             | GE 自身      | 给 GE 贴身份标签                      | —                    | 让其他 GE 的 RemoveEffectsWithTags 能匹配到它 |
+| **ApplicationTagReq**     | 目标 ASC Tag | **前置条件**：必须有/必须没有指定 Tag         | —                    | "必须先中毒才能点燃"                          |
+| **OngoingTagReq**         | 目标 ASC Tag | **维持条件**：不满足就暂停效果               | 条件恢复后自动恢复            | "必须离地才有飞行加速"                         |
+| **RemoveEffectsWithTags** | 目标身上匹配的 GE | **先清场**：移除 AssetTags 匹配的所有活跃 GE | —                    | 解药移除所有毒系 Debuff、同类 Buff 替换           |
 
 **冷却 Tag 必须放 GrantedTagsAdded**——因为 `CheckCooldown()` 查的是 ASC 的 OwnedTags，只有 GrantTags 才能把 Tag 挂到 ASC 身上。
 
 ### 20.6 各容器的实际用法示例
 
 **AssetTags — 解药移除毒 Debuff**：
+
 ```
 毒 Debuff GE: AssetTags = Debuff.Poison
 解药 GE: RemoveGameplayEffectsWithTags = Debuff.Poison
@@ -1189,22 +1195,26 @@ SetGameplayEffectDuration(GEHandle, Duration);  // 用这个值覆盖 GE 的 Dur
 ```
 
 **ApplicationTagRequirements — 条件施法**：
+
 ```
 点燃 GE: ApplicationTagRequirements.Required = Debuff.Poison
   → 目标没中毒 → 点燃施不上
 ```
 
 **OngoingTagRequirements — 条件维持**：
+
 ```
 飞行 Buff GE: OngoingTagRequirements.Required = Status.Airborne
   → 落地 → 效果暂停 → 跳起来 → 恢复（Duration 照走）
 ```
 
 **RemoveGameplayEffectsWithTags — 同类 Buff 替换**：
+
 ```
 加速 30% GE: RemoveGameplayEffectsWithTags = Buff.Speed
   → 阻止叠加，30% 替换 20%
 ```
+
 
 ### 20.7 SpawnActor + EndAbility 时序问题
 
@@ -1222,22 +1232,23 @@ SetGameplayEffectDuration(GEHandle, Duration);  // 用这个值覆盖 GE 的 Dur
 
 **解决方案**：
 
-| 方案 | 做法 | 适用 |
-|------|------|------|
-| Delay | SpawnActor 后 Delay 0.1s → EndAbility | 简单，硬编码时间 |
-| WaitNetSync | SpawnActor 后 → WaitNetSync → EndAbility | 更可靠，等网络同步确认 |
+| 方案             | 做法                                                                 | 适用                      |
+| -------------- | ------------------------------------------------------------------ | ----------------------- |
+| Delay          | SpawnActor 后 Delay 0.1s → EndAbility                               | 简单，硬编码时间                |
+| WaitNetSync    | SpawnActor 后 → WaitNetSync → EndAbility                            | 更可靠，等网络同步确认             |
 | LocalPredicted | ReplicationPolicy=ReplicateYes + NetExecutionPolicy=LocalPredicted | Ability 生命周期接管，不需 Delay |
+
 
 ### 20.8 ReplicationPolicy 与 NetExecutionPolicy 的互斥
 
-| ReplicationPolicy | NetExecutionPolicy | 实际行为 |
-|-------------------|-------------------|---------|
-| **ReplicateYes** | LocalPredicted | ✅ 客户端有 AbilitySpec → 本地预测激活 |
-| **DoNotReplicate** | LocalPredicted | ⚠️ 客户端没有 AbilitySpec → `LocalPredicted` 前提不成立 → 实际 = **ServerOnly** |
-| **ReplicateYes** | ServerOnly | 客户端有 Spec 但不激活 → 只有服务器执行 |
-| **DoNotReplicate** | ServerOnly | ✅ 一致：客户端无 Spec，纯服务器执行 |
+| ReplicationPolicy  | NetExecutionPolicy | 实际行为                                                                |
+| ------------------ | ------------------ | ------------------------------------------------------------------- |
+| **ReplicateYes**   | LocalPredicted     | ✅ 客户端有 AbilitySpec → 本地预测激活                                         |
+| **DoNotReplicate** | LocalPredicted     | ⚠️ 客户端没有 AbilitySpec → `LocalPredicted` 前提不成立 → 实际 = **ServerOnly** |
+| **ReplicateYes**   | ServerOnly         | 客户端有 Spec 但不激活 → 只有服务器执行                                            |
+| **DoNotReplicate** | ServerOnly         | ✅ 一致：客户端无 Spec，纯服务器执行                                               |
 
-**关键**：`ReplicationPolicy` 决定客户端有没有 AbilitySpec；`NetExecutionPolicy` 决定有 Spec 后谁执行。
+**关键**：`ReplicationPolicy` 决定客户端有没有 AbilitySpec；`NetExecutionPolicy` 决定有 Spec 后谁执行。  
 `DoNotReplicate` + `LocalPredicted` 同时开 → DoNotReplicate 胜出，LocalPredicted 是摆设。
 
 ### 20.9 纯服务器生成 + 复制的投射物
@@ -1257,6 +1268,7 @@ SetGameplayEffectDuration(GEHandle, Duration);  // 用这个值覆盖 GE 的 Dur
 ### 20.10 完整配置速查
 
 **纯服务器投射物（当前方案）**：
+
 ```
 ReplicationPolicy: DoNotReplicate
 NetExecutionPolicy: ServerOnly
@@ -1264,6 +1276,7 @@ NetExecutionPolicy: ServerOnly
 ```
 
 **LocalPredicted 攻击（后续可选）**：
+
 ```
 ReplicationPolicy: ReplicateYes
 NetExecutionPolicy: LocalPredicted
@@ -1335,6 +1348,7 @@ static UMyTask* CreateTask(UGameplayAbility* OwningAbility);
 
 函数名叫 `CreateTask`、`MakeInstance`、`Factory` 都行，UE 不读名字。
 
+
 ### 21.4 TargetDataUnderMouse 完整流程
 
 ```cpp
@@ -1368,15 +1382,16 @@ void UMy_TargetDateUnderMouse::Activate()
 
 ### 21.5 AbilityTask vs BlueprintAsyncActionBase
 
-| | AbilityTask | AsyncTask (BlueprintAsyncActionBase) |
-|--|-------------|--------------------------------------|
-| 父类 | `UAbilityTask` | `UBlueprintAsyncActionBase` |
-| 工厂宏 | `NewAbilityTask<T>(OwningAbility)` | `NewObject<T>()` 手动创建 |
-| 生命周期 | 跟 Ability 实例绑定 | 独立，手动 `EndTask` |
-| Ability 结束后 | 自动取消 | 继续活着 |
-| 适用 | Ability 内部流程（PlayMontage、WaitEvent） | **跨 Ability 的全局监听**（冷却 UI） |
+|             | AbilityTask                         | AsyncTask (BlueprintAsyncActionBase) |
+| ----------- | ----------------------------------- | ------------------------------------ |
+| 父类          | `UAbilityTask`                      | `UBlueprintAsyncActionBase`          |
+| 工厂宏         | `NewAbilityTask<T>(OwningAbility)`  | `NewObject<T>()` 手动创建                |
+| 生命周期        | 跟 Ability 实例绑定                      | 独立，手动 `EndTask`                      |
+| Ability 结束后 | 自动取消                                | 继续活着                                 |
+| 适用          | Ability 内部流程（PlayMontage、WaitEvent） | **跨 Ability 的全局监听**（冷却 UI）           |
 
 冷却 UI 必须用 AsyncTask——Ability 结束后冷却还在走，AbilityTask 会跟着 Ability 一起销毁，没法继续监听 Tag 变化。
+
 
 ### 21.6 WaitCooldownChange 完整实现
 
@@ -1409,29 +1424,30 @@ void OnActiveEffectAdded(TargetASC, Spec, Handle)
 }
 ```
 
-**为什么冷却开始用 OnActiveEffectAdded 而不是 CooldownTagChanged**：
+**为什么冷却开始用 OnActiveEffectAdded 而不是 CooldownTagChanged**：  
 `CooldownTagChanged` 参数只有 `(GameplayTag, NewCount)`，能告诉你"Tag 出现了"，但说不出冷却还剩几秒。冷却秒数存在 GE 的 Duration 里，只有 `OnActiveEffectAdded` 能拿到 GE Handle → 查出剩余时间。
 
 ### 21.7 ASC 五个 GE 生命周期委托
 
-| 委托 | 触发时机 | 哪端 | GE 类型 |
-|------|---------|:--:|--------|
-| `AppliedDelegateToSelf` | GE 施加到自身 | 仅 S | Instant + Duration |
-| `AppliedDelegateToTarget` | GE 施加到他人 | 仅 S | Instant + Duration |
-| **`ActiveEffectAddedToSelf`** | Duration GE 挂上 | **S + C** | 仅 Duration |
-| `PeriodicExecuteOnSelf` | 周期性 GE 定时执行 | 仅 S | 仅 Periodic |
-| `PeriodicExecuteOnTarget` | 周期性 GE 定时执行 | 仅 S | 仅 Periodic |
+| 委托                            | 触发时机           |     哪端    | GE 类型              |
+| ----------------------------- | -------------- | :-------: | ------------------ |
+| `AppliedDelegateToSelf`       | GE 施加到自身       |    仅 S    | Instant + Duration |
+| `AppliedDelegateToTarget`     | GE 施加到他人       |    仅 S    | Instant + Duration |
+| **`ActiveEffectAddedToSelf`** | Duration GE 挂上 | **S + C** | 仅 Duration         |
+| `PeriodicExecuteOnSelf`       | 周期性 GE 定时执行    |    仅 S    | 仅 Periodic         |
+| `PeriodicExecuteOnTarget`     | 周期性 GE 定时执行    |    仅 S    | 仅 Periodic         |
 
 五个里面只有 `ActiveEffectAddedToSelf` **客户端也触发**，所以冷却 UI 系统用它。
 
+
 ### 21.8 AddUObject vs AddLambda
 
-| | AddUObject | AddLambda |
-|--|-----------|-----------|
-| 安全机制 | 弱引用，对象销毁后**自动解绑** | 无保护，Lambda 裸捕获 |
-| 对象销毁后广播 | 不回调，安全 ✅ | 野指针 → 💥 崩溃 |
-| 适用 | 被监听者活得比监听者久 | 两者同寿或监听者更长命 |
-| 例子 | `ASC->RegisterTagEvent.AddUObject(this, &Callback)` | `ASC->GetAttrChangeDelegate(HP).AddLambda([this]{...})` |
+|         | AddUObject                                          | AddLambda                                               |
+| ------- | --------------------------------------------------- | ------------------------------------------------------- |
+| 安全机制    | 弱引用，对象销毁后**自动解绑**                                   | 无保护，Lambda 裸捕获                                          |
+| 对象销毁后广播 | 不回调，安全 ✅                                            | 野指针 → 💥 崩溃                                             |
+| 适用      | 被监听者活得比监听者久                                         | 两者同寿或监听者更长命                                             |
+| 例子      | `ASC->RegisterTagEvent.AddUObject(this, &Callback)` | `ASC->GetAttrChangeDelegate(HP).AddLambda([this]{...})` |
 
 **结论**：跨对象的监听用 `AddUObject`（安全网），自己的组件内部监听用 `AddLambda`（省事）。
 
@@ -1467,11 +1483,11 @@ void EndTask()
 
 ### 22.2 Live Coding 的边界
 
-| 能 Hot Reload | 不能（必须重启编辑器） |
-|--------------|---------------------|
-| 改 .cpp 函数体 | 改 .h（增删 UPROPERTY/UFUNCTION） |
-| 新增未被引用的属性 | 修改类继承层级 |
-| 加注释/日志 | 改模块初始化相关代码 |
+| 能 Hot Reload | 不能（必须重启编辑器）                  |
+| ------------ | ---------------------------- |
+| 改 .cpp 函数体   | 改 .h（增删 UPROPERTY/UFUNCTION） |
+| 新增未被引用的属性    | 修改类继承层级                      |
+| 加注释/日志       | 改模块初始化相关代码                   |
 
 **典型崩溃**：改 .h 后用 Live Coding → `DEFINE_LOG_CATEGORY` 被注册两次 → Fatal error。解决：关编辑器 → `rm -rf Intermediate Binaries` → Rider Build → 重开。
 
@@ -1486,7 +1502,6 @@ Edit/Write 改含中文的 `.h/.cpp` 会把 GBK → UTF-8 → 中文乱码。恢
 1. 用 Write 工具创建 Python 脚本文件（UTF-8 脚本可含中文）
 2. 脚本里 `open(target, 'w', encoding='gbk')` 完整重建
 3. 验证：`open(target, 'r', encoding='gbk')` 无异常
-
 
 ## 二十三、Attribute 越界防护与异步任务 UI 集成
 
@@ -1547,6 +1562,7 @@ class UMy_WaitCoolDownChange : public UBlueprintAsyncActionBase
 
 > 2026-07-03，属性如何从服务端变化到客户端 UI 刷新的每一步
 
+
 ### 24.1 完整流程（以服务端 GE 扣血 30 为例）
 
 ```
@@ -1575,12 +1591,12 @@ class UMy_WaitCoolDownChange : public UBlueprintAsyncActionBase
 
 UE 网络复制**仍然会把新值写进成员变量**（步骤⑦⑧照常执行），`GetHealth()` 确实返回新值。但：
 
-| | 没有 OnRep | 有 OnRep |
-|---|---|---|
-| `Health` 成员变量 | ✓ 更新了 | ✓ 更新了 |
-| `GetHealth()` 返回值 | ✓ 新值 | ✓ 新值 |
-| ASC 聚合器重算 | ✗ 没参与 | ✓ 重算 |
-| `GetGameplayAttributeValueChangeDelegate` | ✗ 不触发 | ✓ 触发 |
+|                                           | 没有 OnRep | 有 OnRep |
+| ----------------------------------------- | -------- | ------- |
+| `Health` 成员变量                             | ✓ 更新了    | ✓ 更新了   |
+| `GetHealth()` 返回值                         | ✓ 新值     | ✓ 新值    |
+| ASC 聚合器重算                                 | ✗ 没参与    | ✓ 重算    |
+| `GetGameplayAttributeValueChangeDelegate` | ✗ 不触发    | ✓ 触发    |
 
 **委托的触发不是由"成员变量被写了"驱动的，而是由"聚合器重算后发现值变了"驱动的。** 没有 OnRep，聚合器根本没参与，委托链是断的。
 
@@ -1623,6 +1639,7 @@ OnRep 执行时，成员变量已被覆盖为新值。那对比用的是谁的�
 
 所以 `OldHealth` 和当前 `GetHealth()` 是不同的——一个是覆盖前的值，一个是覆盖后的值。聚合器内部对比的是 `OldHealth(旧)` vs `新值`，不是从成员变量再读一次。
 
+
 ### 24.5 REPNOTIFY_Always 为什么安全
 
 ```cpp
@@ -1644,11 +1661,11 @@ DOREPLIFETIME_CONDITION_NOTIFY(UMy_AuraAttributeSet, Health, COND_None, REPNOTIF
 
 三层防护：
 
-| 层级 | 机制 | 作用 |
-|------|------|------|
-| UE 网络层 | `REPNOTIFY_Always` | 强制每次调 OnRep（防切换角色时 UI 残留旧值） |
-| ASC 聚合器 | 新旧值对比 | 值没变就不更新、不广播（防无意义 UI 刷新） |
-| 业务层 | `const_cast` + `SetHealth` + `FMath::Min` | 兜底保证血量不越界 |
+| 层级      | 机制                                        | 作用                          |
+| ------- | ----------------------------------------- | --------------------------- |
+| UE 网络层  | `REPNOTIFY_Always`                        | 强制每次调 OnRep（防切换角色时 UI 残留旧值） |
+| ASC 聚合器 | 新旧值对比                                     | 值没变就不更新、不广播（防无意义 UI 刷新）     |
+| 业务层     | `const_cast` + `SetHealth` + `FMath::Min` | 兜底保证血量不越界                   |
 
 ### 24.6 OnRep 是 const 函数
 
@@ -1662,9 +1679,11 @@ void UMy_AuraAttributeSet::OnRep_Health(const FGameplayAttributeData& OldHealth)
 }
 ```
 
+
 ### 24.7 项目中绑定委托的位置
 
 **玩家 Overlay**（`My_OverlayWidgetController.cpp:27`）：
+
 ```cpp
 AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(GetHealthAttribute())
     .AddLambda([this](const FOnAttributeChangeData& Data) {
@@ -1673,6 +1692,7 @@ AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(GetHealthAttribu
 ```
 
 **敌人**（`Enemy_Characte.cpp:123`）：
+
 ```cpp
 AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(AuraAS->GetHealthAttribute())
     .AddLambda([this](const FOnAttributeChangeData& Data) {
@@ -1681,6 +1701,7 @@ AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(AuraAS->GetHealt
 ```
 
 **属性菜单**（`My_AttributeMenuWidgetController.cpp:28`）：
+
 ```cpp
 AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(Pair.Value())
     .AddLambda([this, Pair](const FOnAttributeChangeData& Data) {
@@ -1692,12 +1713,12 @@ AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(Pair.Value())
 
 ### 24.8 属性变化的四种触发源
 
-| 触发源 | 走 PreAttributeChange | 走 PostGameplayEffectExecute | 触发 Delegate |
-|--------|:---:|:---:|:---:|
-| GE 修改（服务端） | ✅ | ✅ | ✅ |
-| `SetHealth()` 直接调用（服务端） | ✅ | ❌ (不走 GE) | ✅ |
-| 网络复制到达（客户端） | ❌ (不走) | ❌ (不走 GE) | ✅ (OnRep→REPNOTIFY) |
-| 纯单机本地修改 | ✅ | ❌ | ✅ |
+| 触发源                     | 走 PreAttributeChange | 走 PostGameplayEffectExecute |     触发 Delegate     |
+| ----------------------- | :------------------: | :-------------------------: | :-----------------: |
+| GE 修改（服务端）              |           ✅          |              ✅              |          ✅          |
+| `SetHealth()` 直接调用（服务端） |           ✅          |          ❌ (不走 GE)          |          ✅          |
+| 网络复制到达（客户端）             |        ❌ (不走)        |          ❌ (不走 GE)          | ✅ (OnRep→REPNOTIFY) |
+| 纯单机本地修改                 |           ✅          |              ❌              |          ✅          |
 
 ---
 
@@ -1705,16 +1726,17 @@ AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(Pair.Value())
 
 > 2026-07-27，XP 不走 AttributeSet——走 PlayerState 的 C++ 多播委托 + LevelUpInfo DataAsset 翻译
 
+
 ### 25.1 XP 和 Health/Mana 的数据流差异
 
 Health/Mana 走 AttributeSet + ASC 聚合器 + `GetGameplayAttributeValueChangeDelegate`。XP 走的是**完全不同的路**：
 
-| | Health/Mana | XP/Level |
-|---|---|---|
-| 数据存在 | `UMy_AuraAttributeSet`（FGameplayAttributeData） | `AMy_AuraPlayerState`（int32 成员变量） |
-| 触发源 | GE 修改 / ASC 聚合器 | `SetXP()` / `AddXP()` / `OnRep_XP()` |
-| 委托类型 | `GetGameplayAttributeValueChangeDelegate`（系统） | `FMy_OnPlayerStateChanged`（自定义 C++ 多播） |
-| 翻译层 | `AddLambda` 取 `Data.NewValue` 直接转发 | `OnXPChangedFunc` 中 `LevelUpInfo->FindLevelForXP()` 把原始 XP 转为进度条百分比 |
+|      | Health/Mana                                    | XP/Level                                                            |
+| ---- | ---------------------------------------------- | ------------------------------------------------------------------- |
+| 数据存在 | `UMy_AuraAttributeSet`（FGameplayAttributeData） | `AMy_AuraPlayerState`（int32 成员变量）                                   |
+| 触发源  | GE 修改 / ASC 聚合器                                | `SetXP()` / `AddXP()` / `OnRep_XP()`                                |
+| 委托类型 | `GetGameplayAttributeValueChangeDelegate`（系统）  | `FMy_OnPlayerStateChanged`（自定义 C++ 多播）                              |
+| 翻译层  | `AddLambda` 取 `Data.NewValue` 直接转发             | `OnXPChangedFunc` 中 `LevelUpInfo->FindLevelForXP()` 把原始 XP 转为进度条百分比 |
 
 XP 不在 AttributeSet 里——它是 PlayerState 上的 plain `int32`，网络复制靠 `DOREPLIFETIME` + `OnRep`，和 GAS 的 Attribute 复制是两套独立机制。
 
@@ -1825,10 +1847,11 @@ TObjectPtr<UMy_LevelUpInfo> LevelUpInfo;
 
 ### 25.8 AddUObject vs AddLambda 选择原则
 
-| 委托绑定 | 用哪个 | 原因 |
-|----------|--------|------|
-| `OnXPChanged` | `AddUObject` | 逻辑 > 3 行，写成独立成员函数 `OnXPChangedFunc` |
-| `OnLevelChanged` | `AddLambda` | 只有一行转发，不值得单独声明函数 |
+| 委托绑定             | 用哪个          | 原因                                  |
+| ---------------- | ------------ | ----------------------------------- |
+| `OnXPChanged`    | `AddUObject` | 逻辑 > 3 行，写成独立成员函数 `OnXPChangedFunc` |
+| `OnLevelChanged` | `AddLambda`  | 只有一行转发，不值得单独声明函数                    |
+|                  |              |                                     |
 
 `AddUObject` 有生命周期保护（UObject 销毁 → 自动解绑），`AddLambda` 没有。但这里 WidgetController 绑在 PlayerState 的委托上，PlayerState 一定比 WidgetController 活得久，所以 `AddLambda` 也安全。
 
@@ -1844,12 +1867,13 @@ OnPlayerLevelChanged.Broadcast(MyPS->GetPlayerLevel());
 
 ### 25.10 两个 OnLevelChanged 不要搞混
 
-| 委托 | 所属 | 方向 |
-|------|------|------|
-| `AMy_AuraPlayerState::OnLevelChanged` | PlayerState | M → C（PlayerState 通知 WidgetController） |
-| `UMy_OverlayWidgetController::OnPlayerLevelChanged` | WidgetController | C → W（WidgetController 通知 Widget） |
+| 委托                                                  | 所属               | 方向                                     |
+| --------------------------------------------------- | ---------------- | -------------------------------------- |
+| `AMy_AuraPlayerState::OnLevelChanged`               | PlayerState      | M → C（PlayerState 通知 WidgetController） |
+| `UMy_OverlayWidgetController::OnPlayerLevelChanged` | WidgetController | C → W（WidgetController 通知 Widget）      |
 
 WidgetController 不直接暴露 PlayerState 的委托给 Widget——它用自己的委托做翻译中转，保持上层 UI 和底层数据解耦。
+
 
 ### 25.11 OnRep_Level 网络复制完整流程（服务器推送 → 客户端 OnRep）
 
@@ -1898,10 +1922,10 @@ void AMy_AuraPlayerState::OnRep_Level(int32 OldLevel)  // My_AuraPlayerState.cpp
 
 `AddToLevel` 和 `OnRep_Level` 里是**同一行 broadcast**，但跑在**不同机器**上：
 
-| 入口 | 跑在哪台机器 | 触发时机 | 作用 |
-|------|------|----------|------|
-| `SetLevel` / `AddToLevel` 内 broadcast | 服务器 | 服务器改值时 | 更新服务器 UI |
-| `OnRep_Level` 内 broadcast | 客户端 | 收到网络复制后 | 更新客户端 UI |
+| 入口                                    | 跑在哪台机器 | 触发时机    | 作用       |
+| ------------------------------------- | ------ | ------- | -------- |
+| `SetLevel` / `AddToLevel` 内 broadcast | 服务器    | 服务器改值时  | 更新服务器 UI |
+| `OnRep_Level` 内 broadcast             | 客户端    | 收到网络复制后 | 更新客户端 UI |
 
 **`OnRep_Level` 不是服务器调的**——是引擎替客户端调的：每当新值从网络到达并覆盖本地值后，引擎自动喊 `OnRep_Level(旧值)`，让客户端有机会"对变化做出反应"。`OldLevel` 参数就是给你对比用的（如"从 3 变 4 = 升了一级"）。
 
@@ -1915,6 +1939,7 @@ void AMy_AuraPlayerState::OnRep_Level(int32 OldLevel)  // My_AuraPlayerState.cpp
 ---
 
 ## 二十六、敌人 XP 奖励 & Meta Attribute & Passive Ability 事件监听
+
 
 ### 26.1 敌人 XP 奖励表 — FScalableFloat + CurveTable
 
@@ -1957,6 +1982,7 @@ MyCharacter_Base (新位置)
 
 `CombatInterface` 新增 `GetCharacterClass()`，解耦 AttributeSet 对具体子类的依赖。
 
+
 ### 26.3 IncomingXP — Meta Attribute 桥梁模式
 
 ```
@@ -1969,6 +1995,7 @@ MyCharacter_Base (新位置)
 ```
 
 `IncomingXP` 不是 Health/Mana 那样的真实属性——它是**一次性数据管道**：
+
 - GE 只能修改 Attribute，无法直接传参给函数
 - IncomingXP 作为临时跳板：GE 写入 → AS 回调拦截 → 读走清零 → 转发真实目标
 
@@ -2008,6 +2035,7 @@ void UMy_AuraAbilitySystemComponent::AddCharacterPassiveAbilitiesFromASC(
 
 `GiveAbilityAndActivateOnce` — 给 ASC 注册该 Ability 并立即激活。因为 Passive 不绑定输入，Activate 后会持续运行（如 `WaitGameplayEvent` 无限等待）。
 
+
 ### 26.5 GA_ListenForEvents 内部机制 — SetByCaller + WaitGameplayEvent
 
 Passive GA 的核心蓝图逻辑：
@@ -2028,6 +2056,7 @@ GA_ListenForEvents (Passive, 持续运行)
 ```
 
 关键点：
+
 - **WaitGameplayEvent** — GAS 内置节点，Ability 挂起等待指定 Tag 的 GameplayEvent
 - **EventTag 本身承担双重角色**：既是监听 Key（WaitGameplayEvent 筛选），又是 SetByCaller 的 DataTag（GE 知道修改哪个属性）
 - **SetByCaller Magnitude** — GE 不预先写死数值，运行时通过 `AssignTagSetByCallerMagnitude(Spec, Tag, Value)` 动态注入
@@ -2037,13 +2066,14 @@ GA_ListenForEvents (Passive, 持续运行)
 
 同一个 Tag `My_Attribute.Meta.IncomingXP` 在流程中扮演三个角色：
 
-| 阶段 | 角色 | 说明 |
-|------|------|------|
-| 敌人死亡 | GameplayEvent 的 EventTag | `SendGameplayEventToActor` 发送 |
-| Passive GA | WaitGameplayEvent 的监听 Key | Ability 筛选要响应的事件 |
-| GE Spec | SetByCaller 的 DataTag | GE 知道"我该修改哪个 Attribute" |
+| 阶段         | 角色                        | 说明                            |
+| ---------- | ------------------------- | ----------------------------- |
+| 敌人死亡       | GameplayEvent 的 EventTag  | `SendGameplayEventToActor` 发送 |
+| Passive GA | WaitGameplayEvent 的监听 Key | Ability 筛选要响应的事件              |
+| GE Spec    | SetByCaller 的 DataTag     | GE 知道"我该修改哪个 Attribute"       |
 
 这得益于 GAS 的 SetByCaller 机制——GE 的 Modifier 设置 `ModifierMagnitude = SetByCaller`，运行时通过 DataTag 匹配：`AssignTagSetByCallerMagnitude(Spec, Tag, Value)` → GE 执行时用 Tag 查 Value → 写入同名 Attribute。
+
 
 ### 26.7 完整数据流总结
 
@@ -2072,15 +2102,16 @@ My_AuraAttributeSet::PostGameplayEffectExecute
 PlayerState → WidgetController → UI 更新
 ```
 
+
 ### 26.8 敌人 vs 玩家初始化方式汇总
 
-| | 敌人 (Enemy_Characte) | 玩家 (Aura_Character) |
-|---|---|---|
-| 入口 | `BeginPlay()` | `PossessedBy()` |
-| 属性初始化 | `InitializeDefaultAttribute()` 重写版 → DataAsset | `InitializeDefaultAttribute()` 基类版 → GE |
-| 能力来源 | `GiveStartupAbilities()` → DataAsset 按 CharacterClass 取 | `AddCharacterAbilities()` → 私有 TArray 成员 |
-| Passive 能力 | 无 | `AddCharacterPassiveAbilitiesFromASC()` → `StartupPassiveAbility` 数组 |
-| 为什么不同 | 敌人类型多，DataAsset 集中管理策划可配 | 只有玩家，直接硬编码数组更简洁 |
+|            | 敌人 (Enemy_Characte)                                     | 玩家 (Aura_Character)                                                  |
+| ---------- | ------------------------------------------------------- | -------------------------------------------------------------------- |
+| 入口         | `BeginPlay()`                                           | `PossessedBy()`                                                      |
+| 属性初始化      | `InitializeDefaultAttribute()` 重写版 → DataAsset          | `InitializeDefaultAttribute()` 基类版 → GE                              |
+| 能力来源       | `GiveStartupAbilities()` → DataAsset 按 CharacterClass 取 | `AddCharacterAbilities()` → 私有 TArray 成员                             |
+| Passive 能力 | 无                                                       | `AddCharacterPassiveAbilitiesFromASC()` → `StartupPassiveAbility` 数组 |
+| 为什么不同      | 敌人类型多，DataAsset 集中管理策划可配                                | 只有玩家，直接硬编码数组更简洁                                                      |
 
 ### 26.9 ⚠️ Meta Attribute 清空必须用 SetXxx(0.f) 而非 SetXxx(LocalValue)
 
@@ -2095,6 +2126,7 @@ SetIncomingXP(0.f);
 ```
 
 原因：Meta Attribute 被消费后必须归零，否则 GE 再次触发（如网络预测/重同步）会导致重复处理。
+
 
 ### 26.10 SendXPEvent — 敌人死亡时发送 XP GameplayEvent
 
@@ -2129,9 +2161,11 @@ void UMy_AuraAttributeSet::SendXPEvent(const FMy_EffectProperties& Props) const
 ```
 
 关键点：
+
 - `TargetCharacter` 是**敌人**（被杀者），`SourceCharacter` 是**玩家**（杀人者）
 - `SendGameplayEventToActor` 发送给 `SourceCharacter`，这样玩家的 Passive GA 才能监听到
 - `EventMagnitude` 携带 XP 值，Passive GA 通过 `Payload.EventMagnitude` 读取
+
 
 ### 26.11 ⚠️ 接口 BlueprintNativeEvent 必须用 Execute_ 调用
 
@@ -2153,13 +2187,13 @@ IMy_CombatInterface::Execute_GetCharacterClass(Actor);  // ✅
 
 `Execute_` 内部逻辑：先找蓝图重写（`FindFunction` + `ProcessEvent`），找不到才走 C++ `_Implementation`。
 
-| 场景 | 直接调 | Execute_ |
-|------|:--:|:--:|
-| 接口 BlueprintNativeEvent | ❌ check(0) 崩 | ✅ |
-| 普通类 BlueprintNativeEvent | ✅ | 不需要 |
-| 普通 virtual（无 UFUNCTION） | ✅ | 没有 Execute_ |
+| 场景                       |      直接调     |   Execute\_  |
+| ------------------------ | :----------: | :----------: |
+| 接口 BlueprintNativeEvent  | ❌ check(0) 崩 |       ✅      |
+| 普通类 BlueprintNativeEvent |       ✅      |      不需要     |
+| 普通 virtual（无 UFUNCTION）  |       ✅      | 没有 Execute\_ |
 
-规则：**接口里的 UFUNCTION 事件，无脑用 Execute_**。和 Cast 不 Cast 无关——即使 Cast 成接口指针也不会绕过 `check(0)`。
+规则：**接口里的 UFUNCTION 事件，无脑用 Execute\_**。和 Cast 不 Cast 无关——即使 Cast 成接口指针也不会绕过 `check(0)`。
 
 ---
 
@@ -2173,6 +2207,7 @@ IMy_CombatInterface::Execute_GetCharacterClass(Actor);  // ✅
 
 - **敌人也依赖 PlayerState**——编译能过但设计上低层模块反向依赖了高层
 - **紧耦合**——将来换存储方式（如存档系统接管 XP）需要改 AttributeSet
+
 
 ### 27.2 解决方案：接口居中翻译
 
@@ -2232,11 +2267,11 @@ if (Props.SourceCharacter->Implements<UMy_PlayerInterface>())
 
 ### 27.6 Implements vs Cast
 
-| | `Cast<T>()` | `Implements<T>()` |
-|---|---|---|
-| 机制 | vtable 查找 | UHT 反射数据 |
-| 需要 | T 的类定义（include） | T 的前向声明 |
-| 耦合 | 紧（依赖具体类） | 松（只依赖接口头文件） |
+|    | `Cast<T>()`     | `Implements<T>()` |
+| -- | --------------- | ----------------- |
+| 机制 | vtable 查找       | UHT 反射数据          |
+| 需要 | T 的类定义（include） | T 的前向声明           |
+| 耦合 | 紧（依赖具体类）        | 松（只依赖接口头文件）       |
 
 AttributeSet 只需要 `#include "My_Interraction/My_PlayerInterface.h"`，不需要知道 `AAura_Character` 的存在。
 
@@ -2249,6 +2284,7 @@ TObjectPtr<UMy_LevelUpInfo> LevelUpInfo;
 ```
 
 `EditDefaultsOnly` 不会自动创建实例——必须在 PlayerState 蓝图的 Class Defaults 中手动选择 LevelUpInfo DataAsset。否则运行时 `LevelUpInfo == nullptr`，WidgetController 的 `OnXPChangedFunc` 中 `checkf(MyPS->LevelUpInfo)` 断言失败崩溃。
+
 
 ### 27.8 完整 XP 流程（最终版）
 
@@ -2288,11 +2324,11 @@ TObjectPtr<UMy_LevelUpInfo> LevelUpInfo;
 
 ### 27.9 C++ 继承访问控制总结
 
-| 继承方式 | public 成员变… | protected 成员变… | 外部能调接口？ |
-|---------|---------------|-------------------|:---:|
-| `public` 继承 | public | protected | ✅ |
-| `protected` 继承 | protected | protected | ❌ |
-| `private` 继承 | private | private | ❌ |
+| 继承方式           | public 成员变… | protected 成员变… | 外部能调接口？ |
+| -------------- | ----------- | -------------- | :-----: |
+| `public` 继承    | public      | protected      |    ✅    |
+| `protected` 继承 | protected   | protected      |    ❌    |
+| `private` 继承   | private     | private        |    ❌    |
 
 UE 中继承接口永远用 `public`。"是一个"的关系必须对外可见。
 
@@ -2302,9 +2338,11 @@ UE 中继承接口永远用 `public`。"是一个"的关系必须对外可见。
 
 > 2026-08-07，接口函数重构 + 客户端火球调试实战
 
+
 ### 28.1 virtual → BlueprintNativeEvent 重构要点
 
 **改前：**
+
 ```cpp
 // .h
 virtual int32 GetPlayerLevel();  // 纯 C++ virtual，BP 看不见
@@ -2314,6 +2352,7 @@ int32 IMy_CombatInterface::GetPlayerLevel() { return 0; }
 ```
 
 **改后：**
+
 ```cpp
 // .h
 UFUNCTION(BlueprintNativeEvent)
@@ -2324,21 +2363,23 @@ int32 GetPlayerLevel();  // UHT 生成 Execute_ + _Implementation 包装
 
 **调用方式变化：**
 
-| 方面 | virtual | BlueprintNativeEvent |
-|------|---------|---------------------|
-| C++ 调用 | `Cast<IXXX>(obj)->Func()` | `IXXX::Execute_Func(obj)` |
-| Implements 检查 | 不需要（直接 Cast） | `obj->Implements<UXxx>()` 先检查 |
-| BP 可见 | ❌ | ✅ |
-| UHT 生成默认实现 | 需要手动在 .cpp 写 | 自动生成 return 默认值 |
-| 直接调用包装函数 | — | 会 crash："Do not directly call Event functions in Interfaces. Call Execute_XXX instead." |
+| 方面            | virtual                   | BlueprintNativeEvent                                                                    |
+| ------------- | ------------------------- | --------------------------------------------------------------------------------------- |
+| C++ 调用        | `Cast<IXXX>(obj)->Func()` | `IXXX::Execute_Func(obj)`                                                               |
+| Implements 检查 | 不需要（直接 Cast）              | `obj->Implements<UXxx>()` 先检查                                                           |
+| BP 可见         | ❌                         | ✅                                                                                       |
+| UHT 生成默认实现    | 需要手动在 .cpp 写              | 自动生成 return 默认值                                                                         |
+| 直接调用包装函数      | —                         | 会 crash："Do not directly call Event functions in Interfaces. Call Execute_XXX instead." |
 
 **⚠️ `Implements<>` 必须传 U 类，不能传 I 类：**
+
 ```cpp
 ✅ obj->Implements<UMy_CombatInterface>()   // UHT 生成的 UINTERFACE 类
 ❌ obj->Implements<IMy_CombatInterface>()   // I 类没有 UClass，行为未定义
 ```
 
 UHT 为 I 类生成的包装函数：
+
 ```cpp
 // .gen.cpp
 int32 IMy_CombatInterface::GetPlayerLevel()
@@ -2350,12 +2391,12 @@ int32 IMy_CombatInterface::GetPlayerLevel()
 
 ### 28.2 NetExecutionPolicy 四种模式
 
-| 策略 | 客户端激活 | 触发逻辑 | 典型用途 |
-|------|:---------:|---------|---------|
-| **LocalPredicted** | ✅ 立即 | 客户+服务端都激活；客户端先播，服务端验证 | 投射物、跳跃、冲刺 |
-| **LocalOnly** | ✅ 立即 | 仅客户端激活；服务端不执行 | 纯UI/视觉效果 |
-| **ServerInitiated** | ⏳ 等待 | 服务端先激活→确认后客户端跟进 | 需服务端计算结果 |
-| **ServerOnly** | ❌ 不激活 | 仅服务端激活；客户端只接收属性复制 | AI技能、GM命令 |
+| 策略                  | 客户端激活 | 触发逻辑                  | 典型用途      |
+| ------------------- | :---: | --------------------- | --------- |
+| **LocalPredicted**  |  ✅ 立即 | 客户+服务端都激活；客户端先播，服务端验证 | 投射物、跳跃、冲刺 |
+| **LocalOnly**       |  ✅ 立即 | 仅客户端激活；服务端不执行         | 纯UI/视觉效果  |
+| **ServerInitiated** |  ⏳ 等待 | 服务端先激活→确认后客户端跟进       | 需服务端计算结果  |
+| **ServerOnly**      | ❌ 不激活 | 仅服务端激活；客户端只接收属性复制     | AI技能、GM命令 |
 
 **ServerOnly 陷阱**：属性变化会复制（法力扣了），但动画/Actor 生成不复制——客户端看不到任何反馈。
 
@@ -2371,7 +2412,7 @@ LocalPredicted + HasAuthority 守卫：
                                                                 Replicate 到客户端 ✅
 ```
 
-**关键**：动画是"预测"的（客户端立即播），火球是"复制"的（服务端生成→同步）
+**关键**：动画是"预测"的（客户端立即播），火球是"复制"的（服务端生成→同步）  
 ——两件事走不同路径。
 
 ### 28.4 冷却机制：GE + Tag 阻塞
@@ -2427,11 +2468,11 @@ Roll  = 歪头（绕 X 轴：侧着头靠肩膀）
 
 三个开关在 Pawn 上的效果：
 
-| 参数 | 开了的效果 |
-|------|-----------|
-| `bUseControllerRotationYaw` | 鼠标左右移 → 角色原地转向 |
+| 参数                            | 开了的效果                  |
+| ----------------------------- | ---------------------- |
+| `bUseControllerRotationYaw`   | 鼠标左右移 → 角色原地转向         |
 | `bUseControllerRotationPitch` | 鼠标上下移 → 角色前倾后仰（**别开**） |
-| `bUseControllerRotationRoll` | 鼠标侧移 → 角色歪身子（**永远别开**） |
+| `bUseControllerRotationRoll`  | 鼠标侧移 → 角色歪身子（**永远别开**） |
 
 ### 29.2 旋转控制链
 
@@ -2454,13 +2495,14 @@ Controller 是"方向盘"，Pawn::ControlRotation 是"转向机"，SpringArm 的
 
 ### 29.3 三个关键开关
 
-| 开关 | 在哪设 | 含义 |
-|------|--------|------|
-| `bUseControllerRotationYaw/Pitch/Roll` | Pawn（角色） | 角色的身体跟不跟鼠标转 |
-| `SetUsingAbsoluteRotation(bool)` | SpringArm | true=世界绝对旋转；false=跟 Pawn/Controller |
-| `bUsePawnControlRotation` | SpringArm | 弹簧臂跟不跟 Pawn::ControlRotation |
+| 开关                                     | 在哪设       | 含义                                  |
+| -------------------------------------- | --------- | ----------------------------------- |
+| `bUseControllerRotationYaw/Pitch/Roll` | Pawn（角色）  | 角色的身体跟不跟鼠标转                         |
+| `SetUsingAbsoluteRotation(bool)`       | SpringArm | true=世界绝对旋转；false=跟 Pawn/Controller |
+| `bUsePawnControlRotation`              | SpringArm | 弹簧臂跟不跟 Pawn::ControlRotation        |
 
 **重要**：`bUsePawnControlRotation = true` 会**覆盖** `SetRelativeRotation` 手动设置的旋转值。因为弹簧臂直接读 ControlRotation（默认 0° 水平），不理 RelativeRotation。
+
 
 ### 29.4 三种主流配置
 
@@ -2634,9 +2676,9 @@ void OnRep_AttributePoint(int32 Old) { OnAttributePointChanged.Broadcast(Attribu
 
 WidgetController 两个阶段分工不同：
 
-| 函数 | 职责 | 时机 |
-|------|------|------|
-| `BroadcastInitiaValues` | 推当前值（存量） | 创建时一次 |
+| 函数                            | 职责             | 时机    |
+| ----------------------------- | -------------- | ----- |
+| `BroadcastInitiaValues`       | 推当前值（存量）       | 创建时一次 |
 | `BindCallbacksToDependencies` | 绑委托，响应将来变化（增量） | 创建时一次 |
 
 **坑**：只绑委托、不广播初始值 → 菜单首次打开显示 0/陈旧。
@@ -2684,6 +2726,7 @@ return MenuWidgetController;
 ```
 
 **关键**：
+
 - UMG 子 widget 先 Construct、父后 Construct → 时序天然正确
 - 子 widget 必须**自己拿控制器**（`My_GetMenuWidgetController`），不能等父传——否则 Assign 绑空
 - 所有调用走同一 HUD → 同一控制器，不会创建第二个（见 31.4）
@@ -2703,13 +2746,13 @@ return MenuWidgetController;
 
 "服务器什么都有"只说对一半：**服务器有所有数据的真值，但没有 UI/输入**。
 
-| | 客户端 | 服务器 |
-|---|---|---|
+|         | 客户端           | 服务器              |
+| ------- | ------------- | ---------------- |
 | UI / 按钮 | ✅（Overlay、菜单） | ❌ 不创建 UMG Widget |
-| 输入（键鼠） | ✅ | ❌ 无头运行 |
-| 渲染 | ✅ | ❌ |
-| 数据 | 复制副本 | 权威真值 |
-| 规则执行 | 预测/表现 | 权威执行 |
+| 输入（键鼠）  | ✅             | ❌ 无头运行           |
+| 渲染      | ✅             | ❌                |
+| 数据      | 复制副本          | 权威真值             |
+| 规则执行    | 预测/表现         | 权威执行             |
 
 **"拥有"分两种：数据副本人人有，权威身份只属服务器。**
 
@@ -2752,6 +2795,7 @@ return MenuWidgetController;
 结果: 复制回客户端 → 菜单刷新显示
 ```
 
+
 ### 32.6 Ability UI 显示链路（OnAbilityGiven 双路径）
 
 **问题根源**：`GiveAbility` 只在服务器 + multicast 委托不跨网络 → 客户端 UI 收不到"能力已就绪"的通知。
@@ -2768,6 +2812,7 @@ return MenuWidgetController;
 ```
 
 **bStartupAbilityGiven 是非复制属性，每台机器一份**：
+
 - 服务器在 AddCharacterAbilitiesFromASC 置 true
 - 客户端在 OnRep_ActivateAbilities 置 true
 - 作用：OnRep 会多次触发（以后加新能力数组再变），旗标保证只初始化一次
@@ -2793,11 +2838,11 @@ else
 
 "运气"只是描述"没有 if/else 只靠订阅"的旧写法；有了 OnRep + if/else，两种时序都覆盖，不靠运气。
 
-| 机器 | 没有 OnRep 的后果 |
-|---|---|
-| 远程客户端 | ❌ 必坏 |
+| 机器      | 没有 OnRep 的后果    |
+| ------- | --------------- |
+| 远程客户端   | ❌ 必坏            |
 | 监听服务器主机 | ✅ 靠服务器广播直通本机 UI |
-| 单机 | ✅ 同上 |
+| 单机      | ✅ 同上            |
 
 ### 32.8 InputTag 一物三用：设置 → 存储 → 输入路由 + UI 显示
 
@@ -2827,6 +2872,7 @@ if (IMy_PlayerInterface::Execute_GetAttributePointFormPlayerState(GetAvatarActor
 ```
 
 ✅ 已修正为 `<= 0`：等于 0 就 return，保证永不为负。客户端 `> 0` 是防呆、服务器 `<= 0` 才是防作弊边界。
+
 
 ### 32.10 GAS 执行顺序：GE 执行中 SetHealth(GetMaxHealth()) 读到旧 Max
 
@@ -2867,6 +2913,7 @@ if (bTopOffManaOnLevelUp && Attribute == GetMaxManaAttribute())
 
 **要点**：`PostAttributeChange` 对所有类型 GE 都触发（含 Infinite），也晚于聚合器刷新——所以补满（读 GetMaxHealth）必须放这里，不能放 `PostGameplayEffectExecute`。
 
+
 ### 32.11 AbilityTag [None] 报错：被动技能没配 My_Abilities tag
 
 **症状**：PIE 2 人 ListenServer 报 `Can not find info form AbilityTag [None]`，单人不报。
@@ -2901,9 +2948,12 @@ if (AbilityTag.IsValid())  // 跳过被动这类没配 My_Abilities tag 的能�
 
 其拓扑根源见下节 32.12。
 
+
 ### 32.12 PIE ListenServer 多人测试拓扑（镜像 pawn 是万恶之源，两个 bug 同一根源）
 
 先理解**标准网络模型**（任何 UE 多人游戏都一样）：
+
+
 
 - 所有玩家的**真实 pawn 都住在服务器世界**（Auth=1）——真正算 gameplay 的地方
 - 每个客户端有**自己的客户端视图世界**：服务器把状态复制过来，客户端看到的是**副本**（Auth=0）
@@ -2920,19 +2970,19 @@ PIE 2 人 + ListenServer 时，编辑器给**每个连接**各建一个"客户�
 → 一共 4 个 pawn（2×Auth=1 + 2×Auth=0）
 ```
 
-| pawn | 在哪 | Role | 是什么 |
-|------|------|------|--------|
-| A | 服务器世界 | Auth=1 | 主机玩家的真实 pawn（权威） |
-| B | 服务器世界 | Auth=1 | **客户端玩家的真实 pawn（权威）**——客户端所有操作最终作用在这 |
-| A' | 主机的客户端视图 | Auth=0 | 主机"看自己"的副本。**PIE 特有**：打包后主机直接看服务器世界，没有这个镜像 |
-| B' | 客户端的客户端视图 | Auth=0 | 客户端自己控制的副本（自主代理）。**所有多人模式都有**，真实数据在服务器 pawn B 上 |
+| pawn | 在哪        | Role   | 是什么                                             |
+| ---- | --------- | ------ | ----------------------------------------------- |
+| A    | 服务器世界     | Auth=1 | 主机玩家的真实 pawn（权威）                                |
+| B    | 服务器世界     | Auth=1 | **客户端玩家的真实 pawn（权威）**——客户端所有操作最终作用在这            |
+| A'   | 主机的客户端视图  | Auth=0 | 主机"看自己"的副本。**PIE 特有**：打包后主机直接看服务器世界，没有这个镜像      |
+| B'   | 客户端的客户端视图 | Auth=0 | 客户端自己控制的副本（自主代理）。**所有多人模式都有**，真实数据在服务器 pawn B 上 |
 
 **关键区别：两个镜像 pawn 的 ASC 归属不同**
 
-| 谁的镜像 | 用的 ASC | 二次 InitAbilityActorInfo 的后果 |
-|----------|----------|-------------------------------|
-| 主机 A' | **共享主机权威 PlayerState/ASC**（主机 PC 驻留服务器世界，同一份 ASC 被两个 pawn 先后初始化） | 权威 ASC 上**二次施放属性 GE** → 覆盖 MMC 捕获链 → 升级 MaxHealth 不重算（430 钉死） |
-| 客户端 B' | **独立的非权威 ASC** | 二次施放 GE 是 no-op（只改显示、不改数据）→ 一直正常 |
+| 谁的镜像   | 用的 ASC                                                           | 二次 InitAbilityActorInfo 的后果                                   |
+| ------ | ---------------------------------------------------------------- | ------------------------------------------------------------- |
+| 主机 A'  | **共享主机权威 PlayerState/ASC**（主机 PC 驻留服务器世界，同一份 ASC 被两个 pawn 先后初始化） | 权威 ASC 上**二次施放属性 GE** → 覆盖 MMC 捕获链 → 升级 MaxHealth 不重算（430 钉死） |
+| 客户端 B' | **独立的非权威 ASC**                                                   | 二次施放 GE 是 no-op（只改显示、不改数据）→ 一直正常                              |
 
 **主机进程里实际执行的初始化**（PIE 所有世界都在同一进程跑）：
 
@@ -2952,15 +3002,16 @@ PIE 2 人 + ListenServer 时，编辑器给**每个连接**各建一个"客户�
 
 **打包后为什么没有**：
 
-| 环境 | 主机结构 | 会不会二次施放 |
-|------|----------|--------------|
-| 打包 ListenServer | 主机视图 = 服务器世界本身，一个 pawn、一次 PossessedBy | 不会 |
-| 打包 Dedicated | 主机是普通客户端，独立进程，非权威 ASC，GE 施放 no-op | 不会 |
-| PIE 2 人 | 主机多一个镜像 pawn，共享权威 ASC | 会 ← 唯一 |
+| 环境              | 主机结构                                  | 会不会二次施放 |
+| --------------- | ------------------------------------- | ------- |
+| 打包 ListenServer | 主机视图 = 服务器世界本身，一个 pawn、一次 PossessedBy | 不会      |
+| 打包 Dedicated    | 主机是普通客户端，独立进程，非权威 ASC，GE 施放 no-op     | 不会      |
+| PIE 2 人         | 主机多一个镜像 pawn，共享权威 ASC                 | 会 ← 唯一  |
 
 > 补充：打包的**客户端**视图里也仍有 A'（它看到的"主机"副本），也会跑 `OnRep_PlayerState` → `My_InitAbilityActorInfo` → 施放 GE——但用的是客户端**非权威 ASC 副本**，改的是本地临时值、随即被服务器复制覆盖，**碰不到主机权威 ASC** → 无害。关键区别始终是：**A' 拿到的是不是权威 ASC**。
 
 **调试要点**：
+
 - 数 pawn / 看镜像：`My_InitAbilityActorInfo` 里打 `GetLocalRole()`，`Role_Authority`=真 pawn、`Role_SimulatedProxy`=镜像
 - 结论：这两个 bug 是 **PIE 测试工具的产物**，不是游戏逻辑错误，打包多人不受影响（建议打包实测一次确认）
 
@@ -2968,22 +3019,25 @@ PIE 2 人 + ListenServer 时，编辑器给**每个连接**各建一个"客户�
 
 > 本节回答三个问题：为什么 AuraWidgetController 里放两套 4 个成员、Broadcast/BindCallbacks 到底在哪被调用、以及社区这套"Controller"模式在工业界/官方视角的定位（MVVM）。
 
+
 ### 33.1 为什么 AuraWidgetController 有两套 4 个成员（懒加载 getter = memoization）
 
 `UAuraWidgetController` 里实际是 8 个成员 + 4 个 getter：
 
-| 泛型 4 个（基类类型） | 派生 4 个（Aura 类型） | getter |
-|---|---|---|
-| `PlayerController` | `AuraPlayerController` | `GetAuraPC()` |
-| `PlayerState` | `AuraPlayerState` | `GetAuraPS()` |
+| 泛型 4 个（基类类型）             | 派生 4 个（Aura 类型）              | getter         |
+| ------------------------ | ---------------------------- | -------------- |
+| `PlayerController`       | `AuraPlayerController`       | `GetAuraPC()`  |
+| `PlayerState`            | `AuraPlayerState`            | `GetAuraPS()`  |
 | `AbilitySystemComponent` | `AuraAbilitySystemComponent` | `GetAuraASC()` |
-| `AttributeSet` | `AuraAttributeSet` | `GetAuraAS()` |
+| `AttributeSet`           | `AuraAttributeSet`           | `GetAuraAS()`  |
 
 **分工**：
+
 - 泛型 4 个由 `SetWidgetControllerParams()` 原样存入（来自 `FWidgetControllerParams`），负责**解耦**——设置阶段不关心具体类型。
 - 派生 4 个是 getter 里 `Cast` 的**缓存结果**，负责**类型安全访问**——真正干活要用派生类型（`GetAbilityTagFromSpec`、`ForEachAbility` 等只有 `UAuraAbilitySystemComponent` 有）。
 
 **懒加载模式**（memoization）：
+
 ```cpp
 AAuraPlayerController* UAuraWidgetController::GetAuraPC()
 {
@@ -2994,12 +3048,15 @@ AAuraPlayerController* UAuraWidgetController::GetAuraPC()
     return AuraPlayerController;               // 之后直接读缓存
 }
 ```
+
 与"每处直接 cast"完全等效，只是：
+
 1. 调用点更短（`GetAuraPC()->X()` vs `Cast<AAuraPlayerController>(PlayerController)->X()`）
 2. **整个生命周期只 cast 一次**（`ForEachAbility` 对每个能力回调 lambda 里反复访问时才有意义）
 3. 泛型→派生是**单点翻译**：具体类型将来变了只改 getter 一处
 
 > 注意：这是**工程整洁度偏好**，不是功能必需。每处直接 cast、或在 `SetWidgetControllerParams` 里 eager cast 都行，效果一样。
+
 
 ### 33.2 BroadcastInitiaValues / BindCallbacksToDependencies 到底在哪被调用
 
@@ -3019,19 +3076,21 @@ AAura_Character::My_InitAbilityActorInfo()          ← PossessedBy(服务器) �
 ```
 
 **两个关键时序**：
+
 1. `BindCallbacksToDependencies()` 在 HUD 的 `GetXXXWidgetController()` 里、controller 首次 NewObject 后调用——**订阅数据源的变化委托**（属性一变 controller 收到再转播给 widget）。
 2. `BroadcastInitiaValues()` 必须在 `SetWidgetController` **之后**调用——广播是触发委托，widget 还没把自己的委托绑到 controller 上时，广播就"发给了空气"。顺序不能反。
 
 **Menu 不同**：Menu 的 `BroadcastInitiaValues()` **不在 C++ 里调用**。蓝图 WBP_AttributeMenu 打开时调 `My_GetMenuWidgetController()`（静态库函数）→ 内部走 HUD `GetMenuWidgetController()`（**此时 BindCallbacks 已在 C++ 里跑完**）→ 蓝图拿到"绑定完毕的成品"后再调 `BroadcastInitiaValues()`。所以蓝图里只有广播、没有 BindCallbacks——后者是纯 C++ 函数（无 UFUNCTION），蓝图根本调不到，也不需要调。
 
+
 ### 33.3 Overlay 与 Menu 的创建路径为什么不同（谁决定"什么时候创建"）
 
-| | Overlay | Menu |
-|---|---|---|
-| 何时创建 | 游戏开始（InitOverlay 固定入口） | 玩家按键打开时 |
-| 谁触发 | C++（角色初始化链自动） | 蓝图（输入事件/按钮） |
-| controller 来源 | C++ 直接 `SetWidgetController` | 蓝图调静态函数 |
-| `My_GetXXXWidgetController` 是否用到 | ❌（grep 只有定义无调用） | ✅ |
+|                                  | Overlay                      | Menu        |
+| -------------------------------- | ---------------------------- | ----------- |
+| 何时创建                             | 游戏开始（InitOverlay 固定入口）       | 玩家按键打开时     |
+| 谁触发                              | C++（角色初始化链自动）                | 蓝图（输入事件/按钮） |
+| controller 来源                    | C++ 直接 `SetWidgetController` | 蓝图调静态函数     |
+| `My_GetXXXWidgetController` 是否用到 | ❌（grep 只有定义无调用）              | ✅           |
 
 **根因**：创建时机由"谁"决定。Overlay 是常驻 HUD，角色初始化时 PC/PS/ASC/AS 必然就绪，C++ 有明确时机（`InitOverlay`）。Menu 是"玩家想开才要"，触发点是输入事件、代码在蓝图——C++ 初始化链不可能预知玩家何时按键，所以需要一个蓝图随时能调的入口。静态函数就是封装了"取 PC→HUD→PS/ASC/AS→组参数"的样板代码，蓝图一个节点搞定。
 
@@ -3041,27 +3100,30 @@ AAura_Character::My_InitAbilityActorInfo()          ← PossessedBy(服务器) �
 
 整个 UI 只有**少数几个 controller**，每个对应一个"面板"，面板内所有子 Widget 共享它：
 
-| 面板 | 共享 controller |
-|---|---|
-| Overlay（血条/蓝条/技能球…） | OverlayWidgetController |
+| 面板                  | 共享 controller                 |
+| ------------------- | ----------------------------- |
+| Overlay（血条/蓝条/技能球…） | OverlayWidgetController       |
 | AttributeMenu（属性行…） | AttributeMenuWidgetController |
-| SpellMenu | SpellMenuWidgetController |
+| SpellMenu           | SpellMenuWidgetController     |
 
 子 Widget 不自己持有 controller，通过父级面板的 `WidgetController`（`SetWidgetController` 触发蓝图 `WidgetControllerSet()` 事件）传下来。为什么一个面板只用一个：**数据源相同**（都读同一 ASC/AttributeSet）+ **委托是一对多广播**（血条绑 Health、蓝条绑 Mana，同一 controller 转播）+ **HUD 是唯一创建者与缓存点**。
 
 ### 33.5 这套模式是行业标准吗
 
 **结论：原理是，类不是。**
+
 - `AuraWidgetController` 这个具体类是 **GAS 社区教程约定**（Stephen Ulibarri 的 Aura 课程），不是 Epic 官方、也不是全行业通用。
 - 背后的**设计原则**（UI 与数据源解耦、一屏一适配器、懒创建缓存、委托驱动更新）是行业共识，对应 **MVVM / MVC / Presenter** 模式。
 - **UE5 官方现代化路线**：UMG ViewModel（MVVM），5.1+ 内置，用 FieldNotify + 编辑器拖线绑定。
 - **Epic 官方示例 Lyra 根本不用 WidgetController**：UI 直接组件取数 + `UGameplayMessageSubsystem` 事件总线。
+
 
 ### 33.6 UMG ViewModel（MVVM）是什么、怎么用（血条例子）
 
 UMG ViewModel = **UE5 内置 MVVM 框架**。WidgetController 是"手写 MVVM"，ViewModel 是"引擎帮你做 MVVM"——不用手动委托/Broadcast，属性一变引擎自动通知绑定的控件。
 
 **核心三件套**：
+
 ```cpp
 UCLASS()
 class UMy_HealthViewModel : public UMVVMViewModelBase
@@ -3077,21 +3139,25 @@ private:
     float HealthPercent = 0.f;
 };
 ```
+
 - `UMVVMViewModelBase`：VM 基类
 - `FieldNotify`：声明该属性可被监听
 - `UE_MVVM_SET_PROPERTY_VALUE`：设值并触发通知，内置"值没变就跳过"守卫
 
 **使用 4 步**：
+
 1. 建 VM 类（继承 `UMVVMViewModelBase`）
 2. Widget BP 的 MVVM 面板加 ViewModel Source（`Create Instance` 模式：widget 构建时自动 new、销毁时自动释放）
 3. 设计器选中控件属性（如 ProgressBar.Percent）→ 绑定图标 → Create Binding → 选 VM + 属性路径（如 `MyHealthVM.HealthPercent`）
 4. 事件里 `Init(ASC)` 喂数据：VM 订阅 ASC 属性变化委托，收到变化就 `Set` 自己的属性
 
 **数据流对比**：
+
 ```
 WidgetController：ASC变 → 订阅lambda → controller手动Broadcast → widget手动Set控件
 MVVM：            ASC变 → VM订阅委托 → VM里 Set → FieldNotify自动通知 → ProgressBar自动刷新
 ```
+
 **唯一省掉的环节就是"手动通知 UI"**——取数、订阅这些活 VM 照样要写。绑定首次评估时自动读当前值，所以连"广播初始值"都不用了。
 
 ### 33.7 MVVM 关键坑：必须走通知通道，不能裸赋值
@@ -3100,18 +3166,20 @@ MVVM：            ASC变 → VM订阅委托 → VM里 Set → FieldNotify自动
 HealthPercent = 0.5f;                              // ❌ 血条不动，没走通知
 UE_MVVM_SET_PROPERTY_VALUE(HealthPercent, 0.5f);   // ✅ 血条动
 ```
+
 蓝图里对 FieldNotify 属性用 Set 节点时也要接它的 notify 输出。另外两点：
+
 - **VM 不是空降有数据**：得有人 Init 喂 ASC（对应 WidgetController 的 SetWidgetControllerParams）。
 - **Create Instance 是每 widget 一个 VM**：多 Widget 要共享同一 VM 需用 Provider/Extension 模式（共享问题正是 Controller 的 HUD 缓存占优的地方）。
 
 ### 33.8 VM 能否完全替代 Controller
 
-| Controller 职责 | VM 替代？ |
-|---|---|
-| 广播初始值 / 广播变化给 UI | ✅ 替代（FieldNotify 自动通知） |
-| 从 ASC 取数、订阅变化 | ⚠️ 搬家到 VM，代码量没少 |
-| 创建 / 注入参数（HUD 缓存） | ⚠️ 换成 widget 持有 VM + 自己 Init，还是得有人喂 |
-| 业务操作（如 `UpgradeAttribute`） | ⚠️ 变成 VM 方法（按钮点击 → VM 方法 → 调 ASC） |
+| Controller 职责              | VM 替代？                              |
+| -------------------------- | ----------------------------------- |
+| 广播初始值 / 广播变化给 UI           | ✅ 替代（FieldNotify 自动通知）              |
+| 从 ASC 取数、订阅变化              | ⚠️ 搬家到 VM，代码量没少                     |
+| 创建 / 注入参数（HUD 缓存）          | ⚠️ 换成 widget 持有 VM + 自己 Init，还是得有人喂 |
+| 业务操作（如 `UpgradeAttribute`） | ⚠️ 变成 VM 方法（按钮点击 → VM 方法 → 调 ASC）   |
 
 **结论**：纯 MVVM 可行，Controller 这个"中间人角色"退场，但活全搬进 VM——省的是"手动 Broadcast"那段，代码总量没少。也可混用（Controller 管业务/取数，VM 只管 UI 属性）。选择依据：**多 Widget 共享数据** → Controller（HUD 缓存）占优；**UI 自动刷新、少样板** → MVVM 占优。
 
@@ -3119,8 +3187,9 @@ UE_MVVM_SET_PROPERTY_VALUE(HealthPercent, 0.5f);   // ✅ 血条动
 
 ### 34.1 一句话结论
 
-技能解锁 = **ASC 真正 `GiveAbility`（创建能力 spec）+ 状态标签挂到 spec**，不是"改一下显示"。
+技能解锁 = **ASC 真正 `GiveAbility`（创建能力 spec）+ 状态标签挂到 spec**，不是"改一下显示"。  
 判断和授权都在 C++ 做，状态随 `AbilityInfo` 委托广播成"成品"给 UI；蓝图只读状态渲染，从不参与"能不能解锁"的判断。
+
 
 ### 34.2 教程完整链路
 
@@ -3155,36 +3224,42 @@ Info.StatusTag = StatusTag;
 AbilityInfoDelegate.Broadcast(Info);   // 蓝图只收这个，拿到就能渲染
 ```
 
+
 ### 34.3 为什么不把 Level 直接传蓝图（"两个委托方案"为什么不行）
 
 **先给结论**：蓝图上"比较 level vs LevelUpRequirement"完全写得出来，但"解锁"绕不开 C++：
 
-| 关卡 | 为什么必须 C++ |
-|---|---|
-| `GiveAbility` 不是 BlueprintCallable | 蓝图上没有"给技能"节点 |
-| `DynamicAbilityTags` / `MarkAbilitySpecDirty` | 纯 C++，且只有 C++ 能保证状态复制到客户端 |
-| 服务器权威 | 多人下给能力必须走 Server RPC 校验，蓝图无此通道 |
-| 前置技能检查 | 要查 ASC 当前已拥有的 spec（`GetSpecFromAbilityTag`） |
+| 关卡                                            | 为什么必须 C++                                   |
+| --------------------------------------------- | ------------------------------------------- |
+| `GiveAbility` 不是 BlueprintCallable            | 蓝图上没有"给技能"节点                                |
+| `DynamicAbilityTags` / `MarkAbilitySpecDirty` | 纯 C++，且只有 C++ 能保证状态复制到客户端                   |
+| 服务器权威                                         | 多人下给能力必须走 Server RPC 校验，蓝图无此通道              |
+| 前置技能检查                                        | 要查 ASC 当前已拥有的 spec（`GetSpecFromAbilityTag`） |
 
 既然授权必须写 C++ 包装函数，那"判断"顺手也放 C++，连包装函数都不用写——这就是教程省掉一切蓝图层样板的原因。
 
 **"两个委托先后"问题的本质与解法**：
+
 - 蓝图上两个委托（Level、AbilityInfo）各自独立触发，没有"两个都到了再合并"的原生机制。
 - 解法是**存变量 + 幂等刷新**：两个事件各自写入自己的变量，然后都调用同一个 `Refresh` 函数；`Refresh` 永远读两个变量的最新值。缺数据的刷新只是"空转"，最后一次刷新必然数据齐全，结果正确。
 - 但蓝图手搓这个要自己处理：Map 按 tag 去重（`OnAbilityInfo` 会重播）、Level 未到时的中间态（加 `bHasLevel` 守卫）——全是 C++ 里免费的东西。
 
 **更根本的三条原因**：
+
 1. **状态是共享单一事实源**：`StatusTag` 存在 spec 的 DynamicAbilityTags，被输入绑定、装备/花点逻辑、Overlay 图标、SpellMenu 多处读。蓝图本地算的是"副本"，装备一次就脱节。
 2. **联机一致性**：DynamicAbilityTags 随 ability spec 复制到所有客户端，服务器授权 → 状态复制 → 每端渲染同一真值。蓝图本地算则每端各算一遍，本机可能显示"已解锁"但服务器还没授权。
 3. **UI 是视图不是逻辑层**：WidgetController 模式 = "数据下推、事件上抛"，UI 只渲染 Controller 广播的结果。
 
+
 ### 34.4 我的 My_ 版对应实现（已完成）
 
 `My_` 版照教程补完两块：
+
 1. `UMy_AuraAbilitySystemComponent` 新增 `UpdateAbilityStatuses(int32 Level)`（遍历 `AbilityInfo` DataAsset，等级达门槛且未拥有的能力 `GiveAbility` 并挂 `Status.Eligible`，再 `ClientUpdateAbilityStatus` RPC 广播）；配套 `GetSpecFromAbilityTag`（查前置/已拥有）、`GetStatusTagFromAbilitySpec`
 2. 升级入口 `AAura_Character::AddToPlayerLevel_Implementation` 在 `AddToLevel` 后调用 `UpdateAbilityStatuses(IMy_CombatInterface::Execute_GetPlayerLevel(this))` 触发解锁
 
 配套改动（一次到位）：
+
 - `FMy_AuraAbilityInfo` 新增 `StatusTag` / `LevelUpRequirement` / `AbilityClass` 字段
 - `My_AuraWidgetController::BroadcastAbilityInfo` 广播时补上 `StatusTag`，Overlay/SpellMenu 共用同一广播
 - `SpellMenuWidgetController::BindCallbacksToDependencies` 绑 `OnAbilityStatusChanged` → 组装 info → 广播 `OnAbilityInfo`，菜单行自动刷新
@@ -3192,48 +3267,54 @@ AbilityInfoDelegate.Broadcast(Info);   // 蓝图只收这个，拿到就能渲�
 - 蓝图：`My_DA_AbilityInfo` 配 `LevelUpRequirement`，GameMode 挂 `AbilityInfo`，新增 Electrocute GA、SpellMenu/SpellGlobe UI 资产，Fire 相关蓝图移入 `Ability/Fire/` 子目录
 - 启动能力（`AddCharacterAbilitiesFromASC`）现直接挂 `Status.Equipped`，Overlay 图标正常显示
 
+
 ### 34.5 升级 → SpellMenu 技能图标：完整数据流（My_ 实现）
 
 一条从"打怪得经验"到"技能树图标解锁"的完整链路，分 6 步，服务器/客户端分工清晰。
 
-**① 触发升级（服务器，AttributeSet）**
+**① 触发升级（服务器，AttributeSet）**  
 `My_AuraAttributeSet::PostGameplayEffectExecute` 结算 IncomingXP → 算得 `NumLevelUp > 0` → `IMy_PlayerInterface::Execute_AddToPlayerLevel(Props.SourceCharacter, NumLevelUp)`
 
-**② 角色入口（服务器，Character）**
+**② 角色入口（服务器，Character）**  
 `AAura_Character::AddToPlayerLevel_Implementation`：
+
 - `AuraPlayerState->AddToLevel(N)` → `Level += N`，`OnLevelChanged` 广播 → Overlay 等级数字刷新（`Level` 是 `ReplicatedUsing = OnRep_Level`，客户端 OnRep 也刷）
 - `AuraASC->UpdateAbilityStatuses(IMy_CombatInterface::Execute_GetPlayerLevel(this))` — 传**升级后的总等级**（不是差值）
 
-**③ 解锁判断（服务器，ASC）**
+**③ 解锁判断（服务器，ASC）**  
 `UMy_AuraAbilitySystemComponent::UpdateAbilityStatuses(Level)`：
+
 - `UMy_AuraAbilitySystemLibrary::GetAbilityInfo(GetAvatarActor())` 从 GameMode 拿 `AbilityInfo` DataAsset
 - 遍历 `AbilityInformation`：`AbilityTag` 无效 / `AbilityClass` 空 / `Level < LevelUpRequirement` → `continue`
 - `GetSpecFromAbilityTag(AbilityTag)` 为 `nullptr`（还没拥有）→ 进入解锁
 - `GiveAbility(Spec)` 挂 `Status.Eligible` — **这是"解锁"的本体**，不是改显示
 - `ClientUpdateAbilityStatus(AbilityTag, Eligible)` — Client Reliable RPC 跨端
 
-**④ RPC 跨端（客户端）**
+**④ RPC 跨端（客户端）**  
 `ClientUpdateAbilityStatus_Implementation` → `OnAbilityStatusChanged.Broadcast(AbilityTag, StatusTag)`
 
-**⑤ WidgetController 组装（客户端）**
+**⑤ WidgetController 组装（客户端）**  
 `SpellMenuWidgetController` 在 HUD `GetSpellMenuWidgetController()` 懒加载时 `BindCallbacksToDependencies()` 已绑 lambda：
+
 - `FindAbilityInfoFromTag(AbilityTags)` → 取完整 info 结构
 - `info.StatusTag = StatusTag` — 用广播来的状态覆盖
 - `OnAbilityInfo.Broadcast(info)` — 广播"成品"，蓝图直接收
 
-**⑥ UI 蓝图渲染（客户端）**
+**⑥ UI 蓝图渲染（客户端）**  
 WBP 技能行绑 `OnAbilityInfo` → 按 `StatusTag` 决定图标显示（锁定 / 可学 / 已装备）
 
 **两条广播路径（为什么蓝图零改动）**：
+
 - 初始：菜单打开 → `BroadcastInitiaValues` → `BroadcastAbilityInfo` → `ForEachAbility` 逐条组装（含 StatusTag）→ 广播 → 初始状态正确
 - 动态：升级解锁 → ③④⑤ → 只广播变化的那条技能
 - 两条都走 `OnAbilityInfo` 同一个委托，蓝图只需绑一次
 
 **职责划分**：
-| 端 | 角色 | 做的事 |
-|---|---|---|
+
+| 端   | 角色      | 做的事                             |
+| --- | ------- | ------------------------------- |
 | 服务器 | 判断 + 授权 | 算等级、判门槛、`GiveAbility`、挂状态、发 RPC |
-| 客户端 | 接收 + 渲染 | 收 RPC、绑委托、组 info、刷图标 |
+| 客户端 | 接收 + 渲染 | 收 RPC、绑委托、组 info、刷图标            |
 
 ### 34.6 一句话总结
 
@@ -3261,12 +3342,13 @@ WBP 技能行绑 `OnAbilityInfo` → 按 `StatusTag` 决定图标显示（锁定
 
 ### 35.2 按钮规则表
 
-| 状态 | 花点按钮 | 装备按钮 |
-|---|---|---|
-| Locked | ✗ | ✗ |
-| Eligible | ✓（点数 > 0） | ✗ |
-| Equipped | ✓（点数 > 0） | ✓ |
-| Unlocked | ✓（点数 > 0） | ✓ |
+| 状态       | 花点按钮      | 装备按钮 |
+| -------- | --------- | ---- |
+| Locked   | ✗         | ✗    |
+| Eligible | ✓（点数 > 0） | ✗    |
+| Equipped | ✓（点数 > 0） | ✓    |
+| Unlocked | ✓（点数 > 0） | ✓    |
+
 
 ### 35.3 ★ 核心：ASC/PS 复制时序问题（为什么缓存状态、现读点数）
 
@@ -3279,10 +3361,10 @@ WBP 技能行绑 `OnAbilityInfo` → 按 `StatusTag` 决定图标显示（锁定
 
 **为什么状态必须缓存、点数可以现读**：
 
-| | 能否随时现读 | 原因 |
-|---|---|---|
-| 点数 | ✅ 可以 | `GetAuraPS()->GetSpellPoint()` 是复制属性，客户端随时是最新值 |
-| 状态 | ❌ 不行 | Locked（未授予）时**根本没有 Spec 可读**；已授予的 Spec 复制也有延迟 |
+|    | 能否随时现读 | 原因                                             |
+| -- | ------ | ---------------------------------------------- |
+| 点数 | ✅ 可以   | `GetAuraPS()->GetSpellPoint()` 是复制属性，客户端随时是最新值 |
+| 状态 | ❌ 不行   | Locked（未授予）时**根本没有 Spec 可读**；已授予的 Spec 复制也有延迟  |
 
 所以策略：
 
@@ -3315,7 +3397,7 @@ WBP 技能行绑 `OnAbilityInfo` → 按 `StatusTag` 决定图标显示（锁定
 
 ### 36.2 GameplayTag 末尾空格坑
 
-- 原生 tag 名**不能有末尾空格**：`FName("My_Abilities.Lighting.Electrocute ")` 会报
+- 原生 tag 名**不能有末尾空格**：`FName("My_Abilities.Lighting.Electrocute ")` 会报  
   `LogGameplayTags: Invalid tag ... Tag ends with space!`
 - UE 会自动去掉空格替换，但会一直打错误日志 → 声明时就要检查结尾
 
@@ -3341,10 +3423,10 @@ WBP 技能行绑 `OnAbilityInfo` → 按 `StatusTag` 决定图标显示（锁定
 
 ### 37.1 现象
 
-| 端 | 现象 |
-|---|---|
-| 服务器 | 一切正常 |
-| 远程客户端 | 点击 Locked 技能 → **崩溃**（`GetAbilityInfo` 返回 null 后解引用） |
+| 端                | 现象                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| 服务器              | 一切正常                                                                                                       |
+| 远程客户端            | 点击 Locked 技能 → **崩溃**（`GetAbilityInfo` 返回 null 后解引用）                                                       |
 | host（服务器+客户端同进程） | 升级后技能 Locked→Eligible，选中技能的描述**仍显示 Locked**（`OnAbilityStatusChanged` 触发了，但 `GetSpecFromAbilityTag` 为 null） |
 
 ### 37.2 两个根因
@@ -3352,11 +3434,12 @@ WBP 技能行绑 `OnAbilityInfo` → 按 `StatusTag` 决定图标显示（锁定
 **根因 A：spec（复制属性）与 ClientRPC 到达次序不定**
 
 升级流程：服务器 `GiveAbility(spec带Eligible)` → `ClientUpdateAbilityStatus(Eligible,1)`（Client RPC）
+
 - **spec**：走复制属性（`FGameplayAbilitySpecContainer`），要等**下一个复制周期** → 晚到
 - **ClientRPC**：服务器改了**立即发** → 先到
 
-客户端收到 RPC 回调时，**spec 往往还没复制到** → `GetSpecFromAbilityTag` 返回 null。
-旧代码用"spec 在不在"判断"是不是 Locked" → spec 没到就被误判为 Locked → 显示错误描述。
+客户端收到 RPC 回调时，**spec 往往还没复制到** → `GetSpecFromAbilityTag` 返回 null。  
+旧代码用"spec 在不在"判断"是不是 Locked" → spec 没到就被误判为 Locked → 显示错误描述。  
 （host 上同进程也中招：本地 Client RPC 的处理点与 GiveAbility 的 spec"可见"点不同步。）
 
 **根因 B：`GetAbilityInfo` 依赖 GameMode（服务器专属）**
@@ -3364,7 +3447,8 @@ WBP 技能行绑 `OnAbilityInfo` → 按 `StatusTag` 决定图标显示（锁定
 ```cpp
 GetAbilityInfo() → UGameplayStatics::GetGameMode()   // GameMode 只在服务器创建
 ```
-远程客户端没有 GameMode → 返回 null → 描述函数里 `info->...` **空指针崩溃**。
+
+远程客户端没有 GameMode → 返回 null → 描述函数里 `info->...` **空指针崩溃**。  
 （单人 PIE standalone 时 server==client，GameMode 一直在，所以从没暴露——**联机才炸**。）
 
 ### 37.3 修复原则（改动点）
@@ -3408,7 +3492,7 @@ SpellMenu 里火球（焰矢）的技能描述，**第一行中文正常，从�
 鍐峰嵈鏃堕棿               ← 应该是「冷却时间」
 ```
 
-「正常一行 + 后面乱码」这个特征，是整条排查路的钥匙——它说明**不是编码整体错**，
+「正常一行 + 后面乱码」这个特征，是整条排查路的钥匙——它说明**不是编码整体错**，  
 而是某个边界之后的内容才错。
 
 ### 38.2 乱码指纹（先学会认它）
@@ -3422,8 +3506,9 @@ SpellMenu 里火球（焰矢）的技能描述，**第一行中文正常，从�
 "冷却时间".encode('utf-8').decode('gbk')   # -> '鍐峰嵈鏃堕棿'
 ```
 
-反过来，如果看到的是 `???` 或 `�`（U+FFFD），那是**另一个**原因（按 ASCII/UTF-8 读 GBK 字节，
+反过来，如果看到的是 `???` 或 `�`（U+FFFD），那是**另一个**原因（按 ASCII/UTF-8 读 GBK 字节，  
 编译期就被替换成替换字符）。**两种乱码外观不同，根因也不同，别混为一谈。**
+
 
 ### 38.3 根因：相邻字符串字面量的多引号拼接
 
@@ -3448,33 +3533,34 @@ return FString::Printf(TEXT(
 return FString::Printf(TEXT("<Title>焰矢</>\n\n<Small>当前等级 </><Level>1</>\n\n<Small>消耗蓝量 </><ManaCost>%.1f</>\n\n<Small>冷却时间 </><CoolDown>%.1f</>\n\n<Default>发射 </><Level>1</><Default> 枚焰矢，撞击目标时爆炸，造成 </><Damage>%d</><Default> 点火焰伤害，并有几率使目标灼烧。</>\n\n<Small>升级后可同时发射更多焰矢。</>"), ManaCost, Cooldown, Damage);
 ```
 
-**注意**：按 C++ 标准，相邻字面量拼接是编译器的正常行为，理论上**不该**影响编码。
-实测在这个工具链上（MSVC 14.34 + UE `/source-charset:utf-8`）就是会坏，且可稳定复现。
+**注意**：按 C++ 标准，相邻字面量拼接是编译器的正常行为，理论上**不该**影响编码。  
+实测在这个工具链上（MSVC 14.34 + UE `/source-charset:utf-8`）就是会坏，且可稳定复现。  
 **机制暂无定论，但现象与规避方法都已用二进制证据钉死。**
 
 ### 38.4 决定性证据（对照实验）
 
 同一文件、同样内容、同样编译参数，**唯一变量是引号对数**：
 
-| 写法 | 引号对数 | DLL 里 `当前等级` | DLL 里 `褰撳墠绛夌骇` |
-|------|---------|------------------|---------------------|
-| 多行多对拼接 | 8 对 | 0 | **3** ❌ |
-| 单行一对 | 1 对 | **3** | 0 ✅ |
+| 写法     | 引号对数 | DLL 里 `当前等级` | DLL 里 `褰撳墠绛夌骇` |
+| ------ | ---- | ------------ | -------------- |
+| 多行多对拼接 | 8 对  | 0            | **3** ❌        |
+| 单行一对   | 1 对  | **3**        | 0 ✅            |
 
-顺带验证过的兜底方案：把中文全写成 `\uXXXX` 转义（源码纯 ASCII）也能正常编译，
+顺带验证过的兜底方案：把中文全写成 `\uXXXX` 转义（源码纯 ASCII）也能正常编译，  
 但可读性差，不如"一对引号"。
+
 
 ### 38.5 排查过程中被排除的嫌疑（都是清白的）
 
-| 嫌疑 | 检查结果 |
-|------|----------|
-| 文件编码 | UTF-8 + BOM，正确 |
-| 编译器字符集开关 | `/source-charset:utf-8 /execution-charset:utf-8`，正确 |
-| Rider 全局/项目编码 | 都是 UTF-8 |
-| `.idea/encodings.xml` 单文件覆盖 | 无 |
-| `.gitattributes` | 不存在 |
-| UE `BuildConfiguration.xml` | 空 |
-| 时间戳 / 陈旧产物 | `.obj`、DLL 都比源码新；删掉强制重编后乱码依旧 |
+| 嫌疑                          | 检查结果                                                |
+| --------------------------- | --------------------------------------------------- |
+| 文件编码                        | UTF-8 + BOM，正确                                      |
+| 编译器字符集开关                    | `/source-charset:utf-8 /execution-charset:utf-8`，正确 |
+| Rider 全局/项目编码               | 都是 UTF-8                                            |
+| `.idea/encodings.xml` 单文件覆盖 | 无                                                   |
+| `.gitattributes`            | 不存在                                                 |
+| UE `BuildConfiguration.xml` | 空                                                   |
+| 时间戳 / 陈旧产物                  | `.obj`、DLL 都比源码新；删掉强制重编后乱码依旧                        |
 
 **教训**：一开始把力气全花在"编码设置"上，方向就错了。**"第一行正常"这个线索早就指向了字面量边界。**
 
@@ -3498,24 +3584,24 @@ FString/TEXT 在 Windows 上是 **UTF-16LE**，所以要按 `utf-16-le` 编码�
 
 ### 38.8 顺带：两件容易和它混淆的事
 
-**① 缺字形（豆腐块 `□`）≠ 编码错。**
-同一个字符串里 `焰矢` 显示正常、别的字变 `□`，那是 **RichText 样式用的字体没有该字形**。
+**① 缺字形（豆腐块 `□`）≠ 编码错。**  
+同一个字符串里 `焰矢` 显示正常、别的字变 `□`，那是 **RichText 样式用的字体没有该字形**。  
 本例中 `My_DT_RichTextStyle` 里：
 
-| 样式 | 字体 | 用途 |
-|------|------|------|
-| `Title` / `Default` / `Small` | 中文字体（站酷仓耳渔阳体） | 装中文 |
+| 样式                                                                | 字体                      | 用途   |
+| ----------------------------------------------------------------- | ----------------------- | ---- |
+| `Title` / `Default` / `Small`                                     | 中文字体（站酷仓耳渔阳体）           | 装中文  |
 | `Damage` / `ManaCost` / `Level` / `CoolDown` / `Percent` / `Time` | `Amarante-Regular`（仅拉丁） | 只装数字 |
 
 **数字样式不装中文是故意的**——所以如果中文被误放进 `<Damage>` 这类标签里，就会变豆腐块。
 
-**② 编辑器工具提示的中文乱码**是 UE 自带的本地化资源问题（引擎 zh-Hans 翻译被按 GBK 解码），
-与项目源码无关，不影响编译产物与运行。要消除可在
+**② 编辑器工具提示的中文乱码**是 UE 自带的本地化资源问题（引擎 zh-Hans 翻译被按 GBK 解码），  
+与项目源码无关，不影响编译产物与运行。要消除可在  
 `编辑器偏好设置 → 通用 → 区域和语言 → 编辑器语言` 改回 English。
 
 ### 38.9 更彻底的方案（以后可选）
 
-这次是**绕开**了编译器，但中文终究还在 C++ 源码里。正统做法是把描述文本搬进
+这次是**绕开**了编译器，但中文终究还在 C++ 源码里。正统做法是把描述文本搬进  
 **DataAsset / DataTable**（如 `My_AbilityInfo`）：
 
 - 中文只存在于 `.uasset`，**完全不经过 C++ 编译器**，这类坑从根上消失
@@ -3524,12 +3610,12 @@ FString/TEXT 在 Windows 上是 **UTF-16LE**，所以要按 `utf-16-le` 编码�
 
 ### 38.10 一句话总结
 
-**中文 RichText 字符串必须写成一对外引号、一行到底；"第一行正常、后面乱码"就是多引号拼接的指纹，
+**中文 RichText 字符串必须写成一对外引号、一行到底；"第一行正常、后面乱码"就是多引号拼接的指纹，  
 用 DLL 里的 UTF-16LE 字节比对即可一秒定案。**
 
 ## 三十九、RPC 判断框架 + 复制机制 + 装备功能完整拆解
 
-> 2026-09-16。起因：学 Equip 功能时被教程一堆函数绕晕，且不知道"什么时候该用 RPC"。
+> 2026-09-16。起因：学 Equip 功能时被教程一堆函数绕晕，且不知道"什么时候该用 RPC"。  
 > 本章给出**可自己推导的判断框架**，而不是背模式。
 
 ### 39.1 最底层心智模型：权威副本 vs 本地副本
@@ -3549,27 +3635,28 @@ FString/TEXT 在 Windows 上是 **UTF-16LE**，所以要按 `utf-16-le` 编码�
 
 **唯一规则**：
 
-> 客户端改自己的副本 = **白改**。下一次复制到达时会被服务器覆盖。
+> 客户端改自己的副本 = **白改**。下一次复制到达时会被服务器覆盖。  
 > 所以**任何要"留下来"的改动，都必须让服务器去做**。
 
-**银行类比**：手机 App 显示余额 = 只读副本；要改余额必须发**请求**给银行（Server RPC），
+**银行类比**：手机 App 显示余额 = 只读副本；要改余额必须发**请求**给银行（Server RPC），  
 银行改完再推送结果（复制 / 通知 RPC）。
 
-**⚠️ 准确表述**：不是"客户端改不了"，而是"**客户端改了不算数**"。
-技术上你可以在客户端本地改 `DynamicAbilityTags`（能编译、能跑、当时看起来生效），但：
+**⚠️ 准确表述**：不是"客户端改不了"，而是"**客户端改了不算数**"。  
+技术上你可以在客户端本地改 `DynamicAbilityTags`（能编译、能跑、当时看起来生效），但：  
 不上传服务器、下次复制被覆盖、别的玩家看不到。
+
 
 ### 39.2 判断框架：四个问题，按顺序问
 
 #### Q1：这个数据有"权威副本"吗？谁是 Authority？
 
-| 数据在哪 | Authority |
-|---|---|
-| `AttributeSet`（血、蓝） | 服务器 |
-| `ASC` 的 `AbilitySpec`（技能列表、DynamicTags） | 服务器 |
-| `PlayerState` / `GameState` 上的东西 | 服务器 |
-| 纯本地 UI 状态（菜单开没开） | **客户端自己** → 不需要 RPC |
-| 音效音量、画质设置 | **客户端自己** → 不需要 RPC |
+| 数据在哪                                    | Authority           |
+| --------------------------------------- | ------------------- |
+| `AttributeSet`（血、蓝）                     | 服务器                 |
+| `ASC` 的 `AbilitySpec`（技能列表、DynamicTags） | 服务器                 |
+| `PlayerState` / `GameState` 上的东西        | 服务器                 |
+| 纯本地 UI 状态（菜单开没开）                        | **客户端自己** → 不需要 RPC |
+| 音效音量、画质设置                               | **客户端自己** → 不需要 RPC |
 
 > 本项目事实：`My_AuraPlayerState.cpp:13-14` —— ASC 建在 **PlayerState** 上，且 `SetIsReplicated(true)`。
 
@@ -3580,17 +3667,17 @@ FString/TEXT 在 Windows 上是 **UTF-16LE**，所以要按 `utf-16-le` 编码�
 要改                    → 必须走 Server RPC
 ```
 
-**客户端可以放心"读"本地副本**（例：`EquipButtonPressed` 里读 `GetSlotFromAbilityTag`）。
+**客户端可以放心"读"本地副本**（例：`EquipButtonPressed` 里读 `GetSlotFromAbilityTag`）。  
 **只有"写"需要 RPC。**
 
 #### Q3：改完之后，谁需要【立刻】知道？
 
-| 谁需要知道 | 用什么 |
-|---|---|
-| **没人急**（下次复制自然同步） | **什么都不用** ← 最常见 |
-| **只有自己** | `Client` RPC |
-| **所有人（含服务器）** | `NetMulticast` RPC |
-| **需要"旧值/变化过程"** | 在通知里把旧值也带上（如 `PreviousSlot`） |
+| 谁需要知道             | 用什么                          |
+| ----------------- | ---------------------------- |
+| **没人急**（下次复制自然同步） | **什么都不用** ← 最常见              |
+| **只有自己**          | `Client` RPC                 |
+| **所有人（含服务器）**     | `NetMulticast` RPC           |
+| **需要"旧值/变化过程"**   | 在通知里把旧值也带上（如 `PreviousSlot`） |
 
 #### Q4：后进玩家 / 掉线重连也要正确吗？
 
@@ -3600,15 +3687,15 @@ FString/TEXT 在 Windows 上是 **UTF-16LE**，所以要按 `utf-16-le` 编码�
 
 **RPC 是"一次性事件"，复制是"持续状态"。**
 
-经典坑：玩家 A 装备完（RPC 只发给 A）→ 玩家 B 中途加入 → B 收不到那个 RPC，
+经典坑：玩家 A 装备完（RPC 只发给 A）→ 玩家 B 中途加入 → B 收不到那个 RPC，  
 **只能靠属性复制同步到正确状态**。
 
 ### 39.3 Server RPC 的两种用途（很多人只知道第一种）
 
-| 用途 | 含义 | 例子 |
-|---|---|---|
-| **① 请求改数据** | "帮我改" | `ServerEquipAbility`、`ServerUpgradeAttribute` |
-| **② 上报信息** | "我这边发生了这个，你（服务器）不知道" | 开火请求、`ServerSetReplicatedTargetData` |
+| 用途          | 含义                   | 例子                                            |
+| ----------- | -------------------- | --------------------------------------------- |
+| **① 请求改数据** | "帮我改"                | `ServerEquipAbility`、`ServerUpgradeAttribute` |
+| **② 上报信息**  | "我这边发生了这个，你（服务器）不知道" | 开火请求、`ServerSetReplicatedTargetData`          |
 
 **服务器"看不到"客户端独有的东西**：
 
@@ -3620,58 +3707,60 @@ FString/TEXT 在 Windows 上是 **UTF-16LE**，所以要按 `utf-16-le` 编码�
 ### 39.4 最实用的判断口诀
 
 > ## 问：**服务器能自己算出来吗？**
+>
 > ```
 > 能  → 不需要 RPC
 > 不能 → 需要上报（Server RPC）
 > ```
 
-| 情况 | 服务器能自己算吗 | 需要 RPC 吗 |
-|---|---|---|
-| 陷阱踩到扣血 | ✅ 能 | ❌ 不要 |
-| 敌人 AI 攻击玩家 | ✅ 能 | ❌ 不要 |
-| 持续伤害（DOT） | ✅ 能 | ❌ 不要 |
-| **Hitscan 打中谁 / 打在哪** | ❌ 不能 | ✅ 要上报 |
-| **点击了哪个技能球** | ❌ 不能 | ✅ 要上报 |
-| **按了什么键放技能** | ❌ 不能 | ✅ 要上报（**GAS 框架代劳**） |
-| **敌人掉血结算** | ✅ 能（服务器端发生） | ❌ **完全不需要** |
+| 情况                    | 服务器能自己算吗    | 需要 RPC 吗            |
+| --------------------- | ----------- | ------------------- |
+| 陷阱踩到扣血                | ✅ 能         | ❌ 不要                |
+| 敌人 AI 攻击玩家            | ✅ 能         | ❌ 不要                |
+| 持续伤害（DOT）             | ✅ 能         | ❌ 不要                |
+| **Hitscan 打中谁 / 打在哪** | ❌ 不能        | ✅ 要上报               |
+| **点击了哪个技能球**          | ❌ 不能        | ✅ 要上报               |
+| **按了什么键放技能**          | ❌ 不能        | ✅ 要上报（**GAS 框架代劳**） |
+| **敌人掉血结算**            | ✅ 能（服务器端发生） | ❌ **完全不需要**         |
+|                       |             |                     |
 
 ### 39.5 ⚠️ 不是所有联机功能都要 RPC
 
-| 功能 | 需要 Server RPC？ | 为什么 |
-|---|---|---|
-| 陷阱 / DOT / AI 攻击掉血 | ❌ | 服务器自己算 + 复制属性 |
-| 敌人血条更新 | ❌ | `OnRep_Health` 自动触发 |
-| 经验值增加 | ❌ | 复制属性 |
-| 打开菜单 | ❌ | 纯本地 UI |
-| 改技能槽 | ✅ | 信息在客户端（点了哪个球） |
-| 加属性点 | ✅ | 要改复制数据（但**不需要 Client RPC**） |
+| 功能                 | 需要 Server RPC？ | 为什么                         |
+| ------------------ | -------------- | --------------------------- |
+| 陷阱 / DOT / AI 攻击掉血 | ❌              | 服务器自己算 + 复制属性               |
+| 敌人血条更新             | ❌              | `OnRep_Health` 自动触发         |
+| 经验值增加              | ❌              | 复制属性                        |
+| 打开菜单               | ❌              | 纯本地 UI                      |
+| 改技能槽               | ✅              | 信息在客户端（点了哪个球）               |
+| 加属性点               | ✅              | 要改复制数据（但**不需要 Client RPC**） |
 
 ### 39.6 通知机制的四种组合（Server RPC 的搭档）
 
-| 模式 | 形式 | 适用 |
-|---|---|---|
-| **1. 只有 Server RPC** | 改复制属性，无人急 | `ServerUpgradeAttribute` |
-| **2. Server + Client RPC** | 只自己要知道 + 要旧值 + 要立刻 | **装备技能**、切武器、拖背包 |
-| **3. Server + Multicast** | 所有人要看 | 开门、开箱、范围特效、被动特效 |
-| **4. 纯复制（无 RPC 通知）** | 血条、蓝条、经验 | — |
+| 模式                         | 形式                 | 适用                       |
+| -------------------------- | ------------------ | ------------------------ |
+| **1. 只有 Server RPC**       | 改复制属性，无人急          | `ServerUpgradeAttribute` |
+| **2. Server + Client RPC** | 只自己要知道 + 要旧值 + 要立刻 | **装备技能**、切武器、拖背包         |
+| **3. Server + Multicast**  | 所有人要看              | 开门、开箱、范围特效、被动特效          |
+| **4. 纯复制（无 RPC 通知）**       | 血条、蓝条、经验           | —                        |
 
-> 本项目里 `MulticastActivatePassiveEffect` 就是模式 3（`NetMulticast, Unreliable`），
+> 本项目里 `MulticastActivatePassiveEffect` 就是模式 3（`NetMulticast, Unreliable`），  
 > 因为**被动的粒子特效别人也该看到**。
 
 ### 39.7 自检清单："会不会被冲掉？"
 
 写代码时问自己：
 
-> **「如果我在这行后面直接改，服务器会不会把它冲掉？」**
+> **「如果我在这行后面直接改，服务器会不会把它冲掉？」**  
 > `会冲掉` → 必须 Server RPC；`不会` → 本地改就行
 
-| 要改的东西 | 会被冲掉吗 | 怎么办 |
-|---|---|---|
-| `Health` / `Mana`（Replicated 属性） | ✅ 会 | Server RPC |
-| `AbilitySpec.DynamicAbilityTags` | ✅ 会 | Server RPC + **MarkDirty** |
-| `PlayerState` 上的复制变量 | ✅ 会 | Server RPC |
-| 本地 UI 变量 / WidgetController 缓存 | ❌ 不会 | 直接改 |
-| GA 内部状态（技能执行中） | ❌ 通常不会 | 直接改（GAS 预测管） |
+| 要改的东西                            | 会被冲掉吗  | 怎么办                        |
+| -------------------------------- | ------ | -------------------------- |
+| `Health` / `Mana`（Replicated 属性） | ✅ 会    | Server RPC                 |
+| `AbilitySpec.DynamicAbilityTags` | ✅ 会    | Server RPC + **MarkDirty** |
+| `PlayerState` 上的复制变量             | ✅ 会    | Server RPC                 |
+| 本地 UI 变量 / WidgetController 缓存   | ❌ 不会   | 直接改                        |
+| GA 内部状态（技能执行中）                   | ❌ 通常不会 | 直接改（GAS 预测管）               |
 
 ### 39.8 为什么不能让客户端直接扣血（服务器权威的意义）
 
@@ -3682,6 +3771,7 @@ FString/TEXT 在 Windows 上是 **UTF-16LE**，所以要按 `utf-16-le` 编码�
 ```
 
 **CommitAbility 就是验证入口**：不够蓝 / 冷却没好 → 服务器取消执行，客户端预测被回滚。
+
 
 ### 39.9 一次开火的完整链路（标出每个 RPC 谁发的）
 
@@ -3701,10 +3791,11 @@ FString/TEXT 在 Windows 上是 **UTF-16LE**，所以要按 `utf-16-le` 编码�
 
 **结论**：扣血不需要 RPC（服务器自己算的）；需要 RPC 的是"**我要开火**"和"**打中了谁**"。
 
-> 本项目火球是**投射物**（服务器 SpawnActor + 复制），所以连"上报命中"都不需要 ——
-> 投射物在两台机器上各自飞，服务器上碰撞到敌人就地结算。
-> 项目里唯一的 TargetData RPC 是给"鼠标点击选目标"用的（`My_TargetDateFromMouse`），
+> 本项目火球是**投射物**（服务器 SpawnActor + 复制），所以连"上报命中"都不需要 ——  
+> 投射物在两台机器上各自飞，服务器上碰撞到敌人就地结算。  
+> 项目里唯一的 TargetData RPC 是给"鼠标点击选目标"用的（`My_TargetDateFromMouse`），  
 > 因为"鼠标点在哪"只有客户端知道。
+
 
 ### 39.10 FastArray 复制 vs 普通复制属性（关键区别）
 
@@ -3767,13 +3858,13 @@ FGameplayAbilitySpec* FindAbilitySpecFromHandle(FGameplayAbilitySpecHandle Handl
 
 #### 两者对比
 
-| | 改 `DynamicAbilityTags` | 改 `Health` |
-|---|---|---|
-| 数据在哪 | `AbilitySpec`（ASC / PlayerState） | `AttributeSet` |
-| 是复制数据吗 | ✅ 是 | ✅ 是 |
-| 服务器改要 RPC 吗 | ❌ 不要（Authority 直接写） | ❌ 不要 |
-| **要手动标脏吗** | ✅ **要**（`MarkAbilitySpecDirty`） | ❌ **不要**（自动比对） |
-| 客户端要通知吗 | ✅ 要（"只有自己关心"的事件） | ❌ 不要（绑 `OnRep` 就够） |
+|             | 改 `DynamicAbilityTags`           | 改 `Health`         |
+| ----------- | -------------------------------- | ------------------ |
+| 数据在哪        | `AbilitySpec`（ASC / PlayerState） | `AttributeSet`     |
+| 是复制数据吗      | ✅ 是                              | ✅ 是                |
+| 服务器改要 RPC 吗 | ❌ 不要（Authority 直接写）              | ❌ 不要               |
+| **要手动标脏吗**  | ✅ **要**（`MarkAbilitySpecDirty`）  | ❌ **不要**（自动比对）     |
+| 客户端要通知吗     | ✅ 要（"只有自己关心"的事件）                 | ❌ 不要（绑 `OnRep` 就够） |
 
 **一句话**：
 
@@ -3794,68 +3885,69 @@ FastArray Item  → 引擎【不比对】，要你【手动标脏】才发  → 
         GameplayAbilities\Public\GameplayAbilitySpec.h
 ```
 
+
 ### 39.11 装备（Equip）功能完整拆解
 
 #### 为什么要两个 RPC
 
-| 通道 | 职责 |
-|---|---|
+| 通道                               | 职责                           |
+| -------------------------------- | ---------------------------- |
 | `ServerEquipAbility`（Server RPC） | **请求改数据** —— 客户端没有 Authority |
-| `MarkAbilitySpecDirty` | **保证数据最终一致** —— 后进玩家也正确 |
-| `ClientEquipAbility`（Client RPC） | **让 UI 立刻知道 + 携带旧槽位信息** |
+| `MarkAbilitySpecDirty`           | **保证数据最终一致** —— 后进玩家也正确      |
+| `ClientEquipAbility`（Client RPC） | **让 UI 立刻知道 + 携带旧槽位信息**      |
 
 **为什么必须有 Client RPC**（三件事属性复制给不了）：
 
-1. **`PreviousSlot` 拿不到** ← 最硬的理由。复制只给"最终状态"，不给"变化过程"。
+1. **`PreviousSlot` 拿不到** ← 最硬的理由。复制只给"最终状态"，不给"变化过程"。  
    UI 要清掉旧槽的球，必须知道旧槽是哪个；否则得自己缓存旧状态 + 算 diff。
 2. **时序**：RPC 当帧/下一帧到；属性复制要等 `NetUpdateFrequency` 周期（几十~上百 ms），UI 会"顿"一下。
 3. **广播精确度**：RPC 只广播 2 条（旧槽清空 + 新槽装备）；靠复制只能全量重播。
 
-**⚠️ 但 `ServerEquipAbility` 是绝对省不掉的**（客户端没 Authority，本地改会被覆盖）。
+**⚠️ 但 `ServerEquipAbility` 是绝对省不掉的**（客户端没 Authority，本地改会被覆盖）。  
 **能省的只有 `ClientEquipAbility`**，且仅在"纯单机 / 你是 Listen Server Host"时。
 
-> 工业替代方案（Lyra）：不写 Client RPC，改为在 `OnRep_ActivateAbilities` 里 diff 新旧数组。
+> 工业替代方案（Lyra）：不写 Client RPC，改为在 `OnRep_ActivateAbilities` 里 diff 新旧数组。  
 > 更健壮（丢包/重连/后进全对），但要写 diff 逻辑，对学习项目太重。
 
 #### 函数按层分组
 
 **第 1 组：ASC 查询辅助（纯读取）**
 
-| 函数 | 作用 | 关键点 |
-|---|---|---|
-| `GetInputTagFromSpec(Spec)` | 读 Spec 的 InputTag | 遍历 `DynamicAbilityTags` 找 `InputTag` 前缀 |
-| `GetSlotFromAbilityTag(Tag)` | 按技能查槽位 | **= `GetInputTagFromSpec`** |
-| `GetStatusFromSpec(Spec)` | 读状态 Tag | 找 `Abilities.Status` 前缀 |
-| `GetStatusFromAbilityTag(Tag)` | 按技能查状态 | = `GetStatusFromSpec` |
-| `SlotIsEmpty(Slot)` | 这个槽有人占吗 | 遍历所有 Spec |
-| `AbilityHasSlot(Spec, Slot)` | 这个技能占着**这个**槽吗 | `HasTagExact(Slot)` |
-| `AbilityHasAnySlot(Spec)` | 这个技能**装备了**吗 | `HasTag("InputTag")` |
-| `GetSpecWithSlot(Slot)` | 谁占着这个槽 | 返回 Spec 指针 |
-| `IsPassiveAbility(Spec)` | 是被动技能吗 | 查 `AbilityInfo.AbilityType` |
+| 函数                             | 作用                | 关键点                                     |
+| ------------------------------ | ----------------- | --------------------------------------- |
+| `GetInputTagFromSpec(Spec)`    | 读 Spec 的 InputTag | 遍历 `DynamicAbilityTags` 找 `InputTag` 前缀 |
+| `GetSlotFromAbilityTag(Tag)`   | 按技能查槽位            | **= `GetInputTagFromSpec`**             |
+| `GetStatusFromSpec(Spec)`      | 读状态 Tag           | 找 `Abilities.Status` 前缀                 |
+| `GetStatusFromAbilityTag(Tag)` | 按技能查状态            | = `GetStatusFromSpec`                   |
+| `SlotIsEmpty(Slot)`            | 这个槽有人占吗           | 遍历所有 Spec                               |
+| `AbilityHasSlot(Spec, Slot)`   | 这个技能占着**这个**槽吗    | `HasTagExact(Slot)`                     |
+| `AbilityHasAnySlot(Spec)`      | 这个技能**装备了**吗      | `HasTag("InputTag")`                    |
+| `GetSpecWithSlot(Slot)`        | 谁占着这个槽            | 返回 Spec 指针                              |
+| `IsPassiveAbility(Spec)`       | 是被动技能吗            | 查 `AbilityInfo.AbilityType`             |
 
 **第 2 组：ASC 修改辅助**
 
-| 函数 | 作用 | 实现要点 |
-|---|---|---|
-| `ClearSlot(Spec)` | 清掉**这个技能**的槽 | 读 InputTag → `RemoveTag` |
-| `AssignSlotToAbility(Spec, Slot)` | 换键核心 | **`ClearSlot` 然后 `AddTag(Slot)`** |
-| `ClearAbilitiesOfSlot(Slot)` | 清掉**这个槽**上的所有技能 | 遍历 → 调 `ClearSlot`（教程中未调用，预留） |
+| 函数                                | 作用              | 实现要点                              |
+| --------------------------------- | --------------- | --------------------------------- |
+| `ClearSlot(Spec)`                 | 清掉**这个技能**的槽    | 读 InputTag → `RemoveTag`          |
+| `AssignSlotToAbility(Spec, Slot)` | 换键核心            | **`ClearSlot` 然后 `AddTag(Slot)`** |
+| `ClearAbilitiesOfSlot(Slot)`      | 清掉**这个槽**上的所有技能 | 遍历 → 调 `ClearSlot`（教程中未调用，预留）     |
 
 **第 3 组：ASC 装备主流程（RPC）**
 
-| 函数 | 位置 | 作用 |
-|---|---|---|
-| `ServerEquipAbility(AbilityTag, Slot)` | `AuraASC.cpp:336` | 服务器权威：冲突处理 + 改 Tag + 标脏 |
+| 函数                                                | 位置                | 作用                        |
+| ------------------------------------------------- | ----------------- | ------------------------- |
+| `ServerEquipAbility(AbilityTag, Slot)`            | `AuraASC.cpp:336` | 服务器权威：冲突处理 + 改 Tag + 标脏   |
 | `ClientEquipAbility(Tag, Status, Slot, PrevSlot)` | `AuraASC.cpp:389` | 回客户端：广播 `AbilityEquipped` |
 
 **第 4 组：SpellMenu UI**
 
-| 函数 | 位置 | 触发 | 作用 |
-|---|---|---|---|
-| `EquipButtonPressed()` | `:117` | 点「装备」 | 进选槽模式 + 记录当前槽到 `SelectedSlot` |
-| `SpellRowGlobePressed(SlotTag, AbilityType)` | `:131` | 点装备行槽位 | 类型校验 → `ServerEquipAbility` |
-| `OnAbilityEquipped(...)` | `:142` | 收到装备完成 | **广播 AbilityInfo 给 UI** |
-| `GlobeDeselect()` / `SpellGlobeSelected()` | `:102` / `:57` | 取消 / 点球 | 退出选槽模式 |
+| 函数                                           | 位置             | 触发      | 作用                            |
+| -------------------------------------------- | -------------- | ------- | ----------------------------- |
+| `EquipButtonPressed()`                       | `:117`         | 点「装备」   | 进选槽模式 + 记录当前槽到 `SelectedSlot` |
+| `SpellRowGlobePressed(SlotTag, AbilityType)` | `:131`         | 点装备行槽位  | 类型校验 → `ServerEquipAbility`   |
+| `OnAbilityEquipped(...)`                     | `:142`         | 收到装备完成  | **广播 AbilityInfo 给 UI**       |
+| `GlobeDeselect()` / `SpellGlobeSelected()`   | `:102` / `:57` | 取消 / 点球 | 退出选槽模式                        |
 
 #### Slot 和 InputTag 是同一个东西
 
@@ -3871,12 +3963,12 @@ FGameplayTag GetSlotFromAbilityTag(const FGameplayTag& AbilityTag)
 
 **只是两个语境的命名约定**：
 
-| 领域 | 用词 | 场景 |
-|---|---|---|
-| 输入绑定 | `InputTag` | "按哪个键" → `AbilityInputTagHeld` |
-| UI 槽位 | `Slot` | "显示在哪个格子 / 能不能塞进去" → `SlotIsEmpty` |
+| 领域    | 用词         | 场景                                 |
+| ----- | ---------- | ---------------------------------- |
+| 输入绑定  | `InputTag` | "按哪个键" → `AbilityInputTagHeld`     |
+| UI 槽位 | `Slot`     | "显示在哪个格子 / 能不能塞进去" → `SlotIsEmpty` |
 
-**为什么分开命名**：读 `AbilityHasSlot` / `AbilityHasAnySlot` 比
+**为什么分开命名**：读 `AbilityHasSlot` / `AbilityHasAnySlot` 比  
 `AbilityHasInputTag` / `AbilityHasAnyInputTag` 更能表达"装备了没"这个语义。
 
 #### 装备完整时序
@@ -3925,38 +4017,40 @@ FGameplayTag GetSlotFromAbilityTag(const FGameplayTag& AbilityTag)
 
 **两个可能的触发路径**：
 
-| 路径 | 谁触发 | 特点 |
-|---|---|---|
-| **A. 精确广播**（教程采用） | `OnAbilityEquipped` 手动广播 2 条 | 立刻、带旧槽信息 |
-| **B. 全量重播** | 属性复制 → `OnRep_ActivateAbilities` → `BroadcastAbilityInfo()` | 有延迟、拿不到旧槽 |
+| 路径                | 谁触发                                                         | 特点        |
+| ----------------- | ----------------------------------------------------------- | --------- |
+| **A. 精确广播**（教程采用） | `OnAbilityEquipped` 手动广播 2 条                                | 立刻、带旧槽信息  |
+| **B. 全量重播**       | 属性复制 → `OnRep_ActivateAbilities` → `BroadcastAbilityInfo()` | 有延迟、拿不到旧槽 |
 
-教程选 A：**`ClientEquipAbility` 的四个参数里直接带着 `Slot` 和 `PreviousSlot`**，
+教程选 A：**`ClientEquipAbility` 的四个参数里直接带着 `Slot` 和 `PreviousSlot`**，  
 所以客户端立刻就能广播，不用等属性复制。
 
 ### 39.12 一句话总结
 
-**判断要不要 RPC，只问一句："服务器能自己算出来吗？"**
-能算 → 直接改复制属性（不用 RPC）；不能算 → Server RPC 上报/请求。
-改完要不要额外通知，看"谁需要立刻知道"：没人/自己/所有人 ⇒ 无 / Client / Multicast。
+**判断要不要 RPC，只问一句："服务器能自己算出来吗？"**  
+能算 → 直接改复制属性（不用 RPC）；不能算 → Server RPC 上报/请求。  
+改完要不要额外通知，看"谁需要立刻知道"：没人/自己/所有人 ⇒ 无 / Client / Multicast。  
 **而改 FastArray 里的东西（如 `DynamicAbilityTags`），无论走哪条路，都必须 `MarkAbilitySpecDirty`。**
 
 ## 四十、装备功能 My_ 版实现 + 缓存策略 + 代码复查
 
 > 2026-09-16。第三十九章讲的是"教程为什么这么设计"，本章记**自己动手实现时踩到的具体问题**。
 
+
 ### 40.1 我的实现与教程的对应关系
 
-| 教程 | 我的实现 | 位置 |
-|---|---|---|
-| `EquipButtonPressed` | `EquippedButtonPressed` | `My_SpellMenuWidgetController.cpp:187` |
-| `SpellRowGlobePressed` | `EquipSpellRowGlobePressed` | `:201` |
-| `OnAbilityEquipped` | `OnAbilityEquipped` | `:210` |
-| `ServerEquipAbility` | `ServerEquipAbility_Implementation` | `My_AuraAbilitySystemComponent.cpp:291` |
-| `ClientEquipAbility` | `ClientEquipAbility_Implementation` | `:315` |
-| `ClearSlot` / `ClearAbilitiesOfSlot` / `AbilityHasSlot` | 同名 | `:320` / `:327` / `:339` |
+| 教程                                                      | 我的实现                                | 位置                                      |
+| ------------------------------------------------------- | ----------------------------------- | --------------------------------------- |
+| `EquipButtonPressed`                                    | `EquippedButtonPressed`             | `My_SpellMenuWidgetController.cpp:187`  |
+| `SpellRowGlobePressed`                                  | `EquipSpellRowGlobePressed`         | `:201`                                  |
+| `OnAbilityEquipped`                                     | `OnAbilityEquipped`                 | `:210`                                  |
+| `ServerEquipAbility`                                    | `ServerEquipAbility_Implementation` | `My_AuraAbilitySystemComponent.cpp:291` |
+| `ClientEquipAbility`                                    | `ClientEquipAbility_Implementation` | `:315`                                  |
+| `ClearSlot` / `ClearAbilitiesOfSlot` / `AbilityHasSlot` | 同名                                  | `:320` / `:327` / `:339`                |
 
-**术语对照**：我用 `AbilityDA->FindAbilityInfoFromTag(Tag)`，教程用 `AbilityInfo->FindAbilityInfoForTag(Tag)`
+**术语对照**：我用 `AbilityDA->FindAbilityInfoFromTag(Tag)`，教程用 `AbilityInfo->FindAbilityInfoForTag(Tag)`  
 （只是 DataAsset 成员名不同）。
+
 
 ### 40.2 缓存 vs 现读：判断标准
 
@@ -3998,6 +4092,7 @@ if (SelectedAbility.Ability.MatchesTagExact(AbilityTag))
 
 > **准确表述**：不是"缓存会坏"，而是"易变数据现读更省心、更自洽"。
 
+
 ### 40.3 发现：`SelectedSlot` 是死变量
 
 #### 证据
@@ -4020,19 +4115,20 @@ const FGameplayTag& PrevSlot = GetInputTagFromSpec(*AbilitySpec);   // 服务器
 
 **服务器自己就能查出旧槽，不需要 UI 告诉它。**
 
-而"点同一槽取消装备"这个功能，**服务器端逻辑已经覆盖**（`SlotIsEmpty` + 同技能判断），
+而"点同一槽取消装备"这个功能，**服务器端逻辑已经覆盖**（`SlotIsEmpty` + 同技能判断），  
 也不需要 UI 传 `SelectedSlot`。
 
 > **推测**：教程作者早期版本想做 UI 层的同槽处理，后来服务器逻辑覆盖了，变量忘删。
 
 #### 什么情况下它才有用
 
-| 用途 | 说明 |
-|---|---|
+| 用途                | 说明                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------- |
 | **点当前槽 = 真正卸下技能** | 需要新增 `ServerUnequipAbility`，并在 `EquipSpellRowGlobePressed` 里判断 `SlotTag == SelectedSlot` |
-| **UI 高亮"当前装备的槽"** | 其实也不需要 —— `OnAbilityInfo` 广播的 `InputTag` 里已经有这个信息 |
+| **UI 高亮"当前装备的槽"** | 其实也不需要 —— `OnAbilityInfo` 广播的 `InputTag` 里已经有这个信息                                        |
 
 **决定**：先保留（加注释说明是预留），不删。
+
 
 ### 40.4 代码复查发现的 5 个问题
 
@@ -4052,7 +4148,7 @@ if (SpecWithSlot)
 }
 ```
 
-**后果**：火球已在槽1，再点一次槽1 → 会 `ClearSlot` + 重新 `AddTag`，
+**后果**：火球已在槽1，再点一次槽1 → 会 `ClearSlot` + 重新 `AddTag`，  
 **白折腾一遍并重播动画**。
 
 #### 🟠 问题 2：清槽顺序导致"自己清自己"
@@ -4089,7 +4185,7 @@ bool AbilityHasSlot(const FGameplayAbilitySpec* AbilitySpec, const FGameplayTag&
 
 #### 🟡 问题 5：`OnAbilityEquipped` 少了 `GlobeDeselect()`
 
-教程末尾有 `GlobeDeselect()`（`SpellMenuWidgetController.cpp:162`），作用是
+教程末尾有 `GlobeDeselect()`（`SpellMenuWidgetController.cpp:162`），作用是  
 **清空 `SelectedAbility` + 广播"取消选中"（右侧描述面板清空）**。
 
 缺了这一步 → 装备完成后菜单可能仍显示上一个技能的选中态。
@@ -4103,7 +4199,7 @@ HEAD 版本  前3字节 = 239,187,191  (有 BOM)
 改后       前3字节 =  47, 47, 32  (//)  ← BOM 没了
 ```
 
-**影响**：内容本身没坏（中文注释是合法 UTF-8，能编译），
+**影响**：内容本身没坏（中文注释是合法 UTF-8，能编译），  
 但**无 BOM 的 UTF-8 文件在中文 Windows 上被编辑器保存时可能回退成 GBK** → 又掉进编码坑。
 
 **教训**：
@@ -4124,8 +4220,9 @@ $b = [IO.File]::ReadAllBytes($f)
 [IO.File]::WriteAllBytes($f, [byte[]](239,187,191) + $b)
 ```
 
-**为什么是"有时候会"**：同样用 `edit` 改过的 `My_AuraAbilitySystemLibrary.cpp` BOM 没丢 ——
+**为什么是"有时候会"**：同样用 `edit` 改过的 `My_AuraAbilitySystemLibrary.cpp` BOM 没丢 ——  
 所以**不能靠运气，每次改完都要查**。
+
 
 ### 40.6 输入链路：DataAsset → 委托 → ASC 匹配
 
@@ -4185,11 +4282,11 @@ IA_5 ─┘
 
 三种 `ETriggerEvent` 的区别：
 
-| ETriggerEvent | 何时触发 | 绑给谁 |
-|---|---|---|
-| `Started` | 刚按下（**一次**） | `AbilityInputTagPressed` |
-| `Triggered` | 按住期间（**每帧**） | `AbilityInputTagHeld` |
-| `Completed` | 松开（**一次**） | `AbilityInputTagReleased` |
+| ETriggerEvent | 何时触发         | 绑给谁                       |
+| ------------- | ------------ | ------------------------- |
+| `Started`     | 刚按下（**一次**）  | `AbilityInputTagPressed`  |
+| `Triggered`   | 按住期间（**每帧**） | `AbilityInputTagHeld`     |
+| `Completed`   | 松开（**一次**）   | `AbilityInputTagReleased` |
 
 ```
 按下 ──── Started（一次）
@@ -4199,7 +4296,7 @@ IA_5 ─┘
 松开 ──── Completed（一次）
 ```
 
-> **不是"一次按键触发 3 个函数"**，而是**三个不同时机各自触发各自那个函数**。
+> **不是"一次按键触发 3 个函数"**，而是**三个不同时机各自触发各自那个函数**。  
 > 且三个都是**可选**的（`if (PressedFunc)` 才绑），纯瞬发技能不需要 `Held`。
 
 **③ 匹配阶段**（GAS 找技能）
@@ -4226,7 +4323,7 @@ void UMy_AuraAbilitySystemComponent::AbilityInputTagHeld(const FGameplayTag Inpu
 
 **语义**：**"谁的 `DynamicAbilityTags` 里正好有这个 Tag，就激活谁。"**
 
-`HasTagExact` 是**完全相等**，不是前缀匹配。
+`HasTagExact` 是**完全相等**，不是前缀匹配。  
 理论上两个技能带同一个 Tag 会一起激活，但装备系统保证"一个槽只有一个技能"，所以实际一对一。
 
 #### 匹配之前还有一道"路由门禁"（在 Controller 里）
@@ -4275,13 +4372,13 @@ void AMy_Aura_Controller::AbilityInputTagHeld(FGameplayTag InputTag)
 
 #### 为什么同一个 `InputTag` 是"一物三用"
 
-| 用途 | 体现在哪 |
-|---|---|
-| **执行**：按哪个键触发 | `AbilityInputTagHeld` 的 `HasTagExact` 匹配 |
-| **存储**：技能绑在哪个键 | `AbilitySpec.DynamicAbilityTags` |
+| 用途                | 体现在哪                                        |
+| ----------------- | ------------------------------------------- |
+| **执行**：按哪个键触发     | `AbilityInputTagHeld` 的 `HasTagExact` 匹配    |
+| **存储**：技能绑在哪个键    | `AbilitySpec.DynamicAbilityTags`            |
 | **显示**：UI 上球放哪个格子 | `AbilityInfo.InputTag` → `OnAbilityInfo` 广播 |
 
-**三者共用同一个 Tag，所以改一处 → 三处同步变化。**
+**三者共用同一个 Tag，所以改一处 → 三处同步变化。**  
 这就是"改了 InputTag，UI 位置和按键**同时**变了"的原因。
 
 #### 为什么客户端也必须 `MarkAbilitySpecDirty`
@@ -4299,10 +4396,11 @@ void AMy_Aura_Controller::AbilityInputTagHeld(FGameplayTag InputTag)
 
 #### 两张表配合，决定"哪个键触发哪个技能"
 
-| 表 | 在哪 | 决定什么 |
-|---|---|---|
-| **输入配置表** | `My_AuraInputConfig` DataAsset（{InputAction, InputTag} 数组） | 物理键 ↔ InputTag |
-| **StartUpInputTag** | 每个技能的 GA 蓝图里 | 技能初始绑哪个 InputTag |
+| 表                   | 在哪                                                         | 决定什么             |
+| ------------------- | ---------------------------------------------------------- | ---------------- |
+| **输入配置表**           | `My_AuraInputConfig` DataAsset（{InputAction, InputTag} 数组） | 物理键 ↔ InputTag   |
+| **StartUpInputTag** | 每个技能的 GA 蓝图里                                               | 技能初始绑哪个 InputTag |
+|                     |                                                            |                  |
 
 ```
 技能蓝图 StartUpInputTag = My_InputTag.1     ← 决定初始装在哪（装备系统可改）
@@ -4317,32 +4415,34 @@ void AMy_Aura_Controller::AbilityInputTagHeld(FGameplayTag InputTag)
 
 ### 40.7 本章一句话总结
 
-**装备功能实现本身不难（服务器改 Tag + 两个 RPC + 广播两条 Info），
-难的是"为什么这么设计"和"缓存/现读怎么选"。
-而 `SelectedSlot` 这种"只写不读"的教程遗留物，提醒我们：
+**装备功能实现本身不难（服务器改 Tag + 两个 RPC + 广播两条 Info），  
+难的是"为什么这么设计"和"缓存/现读怎么选"。  
+而 `SelectedSlot` 这种"只写不读"的教程遗留物，提醒我们：  
 读教程代码时要主动验证每个变量的真实用途，不要假设它有用。**
 
 ---
 
 ## 四十一、异步节点与委托：C++ 怎么通知蓝图（深度版）
 
-> 第二十一章讲了「怎么用」，本章讲「**为什么长这样**」。
+> 第二十一章讲了「怎么用」，本章讲「**为什么长这样**」。  
 > 看完本章，任何 `UBlueprintAsyncActionBase` 节点（包括引擎自带的 `UAbilityAsync_*` 系列）都能一眼看懂。
 
 ### 41.1 一个类比：异步节点 = 雇了一个临时工
 
 把整个 `UMy_WaitCoolDownChange` 想象成**一个临时工**：
 
-| 代码 | 类比 |
-|---|---|
-| `UMy_WaitCoolDownChange` 这个类 | 一个**临时工** |
-| 工厂函数 `WaitCoolDownChange` | **雇佣手续**（造出这个临时工） |
-| 成员 `ASC` / `CoolDownTag` | 交代他「盯谁的、盯哪个冷却」 |
-| 白箭头 `Cool Down Start` / `Cool Down End` | 你留下的**电话号码** |
-| `CoolDownStart.Broadcast(...)` | 临时工**打电话通知你** |
-| 蓝色 `Async Task` 脚 + `EndTask()` | **解雇**他（`Async Task` 脚就是"他本人"） |
+| 代码                                      | 类比                             |
+| --------------------------------------- | ------------------------------ |
+| `UMy_WaitCoolDownChange` 这个类            | 一个**临时工**                      |
+| 工厂函数 `WaitCoolDownChange`               | **雇佣手续**（造出这个临时工）              |
+| 成员 `ASC` / `CoolDownTag`                | 交代他「盯谁的、盯哪个冷却」                 |
+| 白箭头 `Cool Down Start` / `Cool Down End` | 你留下的**电话号码**                   |
+| `CoolDownStart.Broadcast(...)`          | 临时工**打电话通知你**                  |
+| 蓝色 `Async Task` 脚 + `EndTask()`         | **解雇**他（`Async Task` 脚就是"他本人"） |
+|                                         |                                |
 
 **整个类只干一件事：替你去听一个"蓝图绑不到"的事件，有情况再通知蓝图。**
+
 
 ### 41.2 为什么要雇这个临时工 —— 蓝图有两道墙翻不过去
 
@@ -4358,12 +4458,13 @@ DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnGameplayEffectAppliedDelegate, UAbilit
 //      ^^^^^^^^^^^^^^^^^^^^^^ 同样没有 DYNAMIC
 ```
 
-| 墙 | 内容 |
-|---|---|
-| **墙 1** | **原生委托对蓝图完全不可见** —— 它不是 `UPROPERTY`、没有对应 UFunction、不是 `BlueprintAssignable` |
+| 墙       | 内容                                                                                                                                    |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| **墙 1** | **原生委托对蓝图完全不可见** —— 它不是 `UPROPERTY`、没有对应 UFunction、不是 `BlueprintAssignable`                                                           |
 | **墙 2** | **就算是 dynamic 也没用** —— 蓝图只能绑「对象身上的委托**属性**」，绑不了「某个函数的**返回值**」。而 `RegisterGameplayTagEvent` 返回的恰恰是 `FOnGameplayEffectTagCountChanged&` |
+|         |                                                                                                                                       |
 
-> ⚠️ **措辞要准确**：不是「不写异步节点不行」，而是「**蓝图没法直接绑 ASC 的委托**」。
+> ⚠️ **措辞要准确**：不是「不写异步节点不行」，而是「**蓝图没法直接绑 ASC 的委托**」。  
 > 你也可以在自己能改的类上写一个「转发委托」绕过去 —— 见 41.10 路线 B。
 
 **另一个容易搞错的点**：不要以为「技能触发」就等于「冷却开始」。这两件事根本不是一回事 ——
@@ -4375,6 +4476,7 @@ DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnGameplayEffectAppliedDelegate, UAbilit
 - **剩余时间**只有 ASC 算得出来，技能不知道
 
 所以 UI 要盯的是 **ASC**，不是技能。
+
 
 ### 41.3 工厂函数是什么 —— 它是门票，不是可选项
 
@@ -4406,27 +4508,28 @@ UMy_WaitCoolDownChange* UMy_WaitCoolDownChange::WaitCoolDownChange(UAbilitySyste
 
 **为什么必须有它？因为它是这个节点类型的门票。**
 
-引擎规定：想让一个 `UBlueprintAsyncActionBase` 子类变成蓝图节点，必须有一个
-**「`static` + 返回值是本类指针 + `UFUNCTION(BlueprintCallable)`」** 的函数。
+引擎规定：想让一个 `UBlueprintAsyncActionBase` 子类变成蓝图节点，必须有一个  
+**「`static` + 返回值是本类指针 + `UFUNCTION(BlueprintCallable)`」** 的函数。  
 原因是节点运行时得**凭空造出一个对象**，而蓝图中唯一能「带参数调 C++ 造对象」的方式，就是调 `static` 函数。
 
 > 类比：工厂函数 = **雇佣手续**。没有它，蓝图节点不知道该找谁去要人。
+
 
 ### 41.4 引脚从哪来：**引擎定结构，你定名字**
 
 节点不是普通函数节点，它的每一个脚都由 UE 的 `UK2Node_AsyncAction`（继承 `UK2Node_BaseAsyncTask`）按固定规则生成，规则在 `K2Node_BaseAsyncTask.cpp` 的 `AllocateDefaultPins()`。
 
-| 引脚 | 谁定 | 依据 |
-|---|---|---|
-| 左 `Execute` / 右 `Then` | **引擎**写死 | `K2Node_BaseAsyncTask.cpp:99 / 116` |
-| 蓝色 `Async Task` 脚**存不存在** | **引擎** | 有 `ExposedAsyncProxy` 元数据才生成（line 119） |
-| 蓝色脚**叫什么名字** | **你** | `UCLASS(meta=(ExposedAsyncProxy = "AsyncTask"))` |
-| 左侧有哪些输入脚 | **你** | 工厂函数的参数表（line 179 起遍历） |
-| 输入脚的名字 | **你** | 参数变量名（`AbilitySystemComponent` → 显示成 `Ability System Component`） |
-| 右侧有几颗白箭头 | **你** | 有几个多播委托属性（line 147 遍历） |
-| 白箭头的名字 | **你** | 委托属性名（`CoolDownStart` → `Cool Down Start`） |
-| 绿色参数脚 | **你（间接）** | 委托宏里写的参数名（line 162，只取**第一个**委托的签名） |
-| 引脚的排列顺序 | **引擎** | 代码里 `CreatePin` 的调用顺序 = 从上到下 |
+| 引脚                        | 谁定        | 依据                                                               |
+| ------------------------- | --------- | ---------------------------------------------------------------- |
+| 左 `Execute` / 右 `Then`    | **引擎**写死  | `K2Node_BaseAsyncTask.cpp:99 / 116`                              |
+| 蓝色 `Async Task` 脚**存不存在** | **引擎**    | 有 `ExposedAsyncProxy` 元数据才生成（line 119）                           |
+| 蓝色脚**叫什么名字**              | **你**     | `UCLASS(meta=(ExposedAsyncProxy = "AsyncTask"))`                 |
+| 左侧有哪些输入脚                  | **你**     | 工厂函数的参数表（line 179 起遍历）                                           |
+| 输入脚的名字                    | **你**     | 参数变量名（`AbilitySystemComponent` → 显示成 `Ability System Component`） |
+| 右侧有几颗白箭头                  | **你**     | 有几个多播委托属性（line 147 遍历）                                           |
+| 白箭头的名字                    | **你**     | 委托属性名（`CoolDownStart` → `Cool Down Start`）                       |
+| 绿色参数脚                     | **你（间接）** | 委托宏里写的参数名（line 162，只取**第一个**委托的签名）                               |
+| 引脚的排列顺序                   | **引擎**    | 代码里 `CreatePin` 的调用顺序 = 从上到下                                     |
 
 **三条补充规则**：
 
@@ -4435,6 +4538,7 @@ UMy_WaitCoolDownChange* UMy_WaitCoolDownChange::WaitCoolDownChange(UAbilitySyste
 3. **所有委托必须有相同签名** —— line 155-158 只取第一个委托的签名函数；line 334 注释原话：*"each delegate must have the same signature"*
 
 **硬限制**：这种节点**只能放在 Event Graph / 宏里**，不能放进函数里（line 81-91）。标题右边的小闹钟图标就是标记。
+
 
 ### 41.5 节点展开图（编译期）
 
@@ -4451,13 +4555,14 @@ Execute ─► [ WaitCoolDownChange ] ─► IsValid(Proxy)? ─┬─ True ─�
             └─ 参数 → 输入脚
 ```
 
-| 从图里能看出的结论 | 说明 |
-|---|---|
-| **绑监听在工厂函数之后**，外面包了 `IsValid` | 这就是返回 `nullptr` 安全的原因 |
-| **`Activate()` 排在最后** | line 485-504；它是引擎留给你的「绑定齐了、可以开始干活了」的钩子（你这里没重写，是空的） |
-| **一个委托都没有 → 编译报错** | line 478-482：`"BaseAsyncTask: Proxy has no delegates defined"` |
-| 你连在 `Then` 后面的东西 | 实际接在 `Activate` 之后 |
-| `HideThen` 元数据 | 可以干掉 `Then` 脚（line 107） |
+| 从图里能看出的结论                     | 说明                                                             |
+| ----------------------------- | -------------------------------------------------------------- |
+| **绑监听在工厂函数之后**，外面包了 `IsValid` | 这就是返回 `nullptr` 安全的原因                                          |
+| **`Activate()` 排在最后**         | line 485-504；它是引擎留给你的「绑定齐了、可以开始干活了」的钩子（你这里没重写，是空的）             |
+| **一个委托都没有 → 编译报错**            | line 478-482：`"BaseAsyncTask: Proxy has no delegates defined"` |
+| 你连在 `Then` 后面的东西              | 实际接在 `Activate` 之后                                             |
+| `HideThen` 元数据                | 可以干掉 `Then` 脚（line 107）                                        |
+
 
 ### 41.6 `BlueprintInternalUseOnly` = 菜单护栏
 
@@ -4479,11 +4584,11 @@ bool UEdGraphSchema_K2::CanUserKismetCallFunction(const UFunction* Function)
 }
 ```
 
-| | 加了 meta | 不加 meta |
-|---|---|---|
-| 蓝图右键菜单能搜到 `Wait Cool Down Change` | ❌ 搜不到 | ✅ 搜得到 |
-| 能画出**普通函数节点** | ❌ 不能 | ✅ **能** |
-| 异步节点（白箭头那个）能用 | ✅ 照常能用 | ✅ 也能用 |
+|                                   | 加了 meta | 不加 meta |
+| --------------------------------- | ------- | ------- |
+| 蓝图右键菜单能搜到 `Wait Cool Down Change` | ❌ 搜不到   | ✅ 搜得到   |
+| 能画出**普通函数节点**                     | ❌ 不能    | ✅ **能** |
+| 异步节点（白箭头那个）能用                     | ✅ 照常能用  | ✅ 也能用   |
 
 > **不加 meta 的后果不是「少个功能」，而是同一个函数在蓝图里出现了两个入口。**
 
@@ -4498,12 +4603,12 @@ Event BeginPlay ──► [ Wait Cool Down Change ]        ← 普通函数节�
 
 这时代码里的 ⑤ 已经把**两条监听登记到 ASC 上**了，但：
 
-| 时刻 | 引擎干了什么 | 结果 |
-|---|---|---|
-| BeginPlay | 工厂函数跑了，监听挂上了 | 对象活了 |
-| 放火球 | `CoolDownStart.Broadcast(HighestTime)` | **广播给 0 个听众** |
-| 冷却结束 | `CoolDownEnd.Broadcast(0.f)` | 同样没人听 |
-| 之后 | 没人调 `EndTask()` | ⚠️ 对象**永不回收** |
+| 时刻        | 引擎干了什么                                 | 结果            |
+| --------- | -------------------------------------- | ------------- |
+| BeginPlay | 工厂函数跑了，监听挂上了                           | 对象活了          |
+| 放火球       | `CoolDownStart.Broadcast(HighestTime)` | **广播给 0 个听众** |
+| 冷却结束      | `CoolDownEnd.Broadcast(0.f)`           | 同样没人听         |
+| 之后        | 没人调 `EndTask()`                        | ⚠️ 对象**永不回收** |
 
 **表面现象**：UI 冷却倒计时永远不动。你去查原因时会以为是 `WaitCoolDownChange` 写错了，**其实 C++ 一行都没错，是连线错了。**
 
@@ -4519,6 +4624,7 @@ virtual void Activate();
 
 注释和 meta 是配套的：**「这个函数只给专用节点用，不给你手动用。」**
 
+
 ### 41.7 `BlueprintAssignable` 是「权限」，不是「外观」
 
 常见误解：「`BlueprintAssignable` 就是让委托能在蓝图用，那为什么它变成了输出引脚？」
@@ -4527,40 +4633,42 @@ virtual void Activate();
 
 引擎其实是**两步把关**：
 
-| 步骤 | 代码 | 检查条件 |
-|---|---|---|
-| ① 生成白箭头 | `K2Node_BaseAsyncTask.cpp:149` | 只看是不是 `FMulticastDelegateProperty` —— **连 `BlueprintAssignable` 都没查** |
-| ② 点白箭头去绑 / 编译展开 | `K2Node_MCDelegate.cpp:64-66` | 检查 `CPF_BlueprintAssignable`，否则报 `Event Dispatcher is not 'BlueprintAssignable'` |
+| 步骤              | 代码                             | 检查条件                                                                             |
+| --------------- | ------------------------------ | -------------------------------------------------------------------------------- |
+| ① 生成白箭头         | `K2Node_BaseAsyncTask.cpp:149` | 只看是不是 `FMulticastDelegateProperty` —— **连 `BlueprintAssignable` 都没查**            |
+| ② 点白箭头去绑 / 编译展开 | `K2Node_MCDelegate.cpp:64-66`  | 检查 `CPF_BlueprintAssignable`，否则报 `Event Dispatcher is not 'BlueprintAssignable'` |
+|                 |                                |                                                                                  |
 
 **真正决定「形态」的是：委托的宿主对象什么时候存在。**
 
-| | 普通变量上的委托（Actor / Widget 上的） | 异步节点上的委托 |
-|---|---|---|
-| 对象**编辑期**存在吗 | ✅ 存在 | ❌ **不存在**，运行期才 `NewObject` |
-| 蓝图怎么绑 | 拖变量 → 右键 → `Assign / Bind Event to XXX` | 节点**自己画一颗脚**给你拖 |
-| 引擎的绑定入口 | `UK2Node_DelegateSet` 的菜单项 | `K2Node_BaseAsyncTask` 里写死的输出脚 |
-| 展开后的结果 | `AddDelegate(对象->委托, 自定义事件)` | **一模一样** |
+|              | 普通变量上的委托（Actor / Widget 上的）             | 异步节点上的委托                       |
+| ------------ | --------------------------------------- | ------------------------------ |
+| 对象**编辑期**存在吗 | ✅ 存在                                    | ❌ **不存在**，运行期才 `NewObject`     |
+| 蓝图怎么绑        | 拖变量 → 右键 → `Assign / Bind Event to XXX` | 节点**自己画一颗脚**给你拖                |
+| 引擎的绑定入口      | `UK2Node_DelegateSet` 的菜单项              | `K2Node_BaseAsyncTask` 里写死的输出脚 |
+| 展开后的结果       | `AddDelegate(对象->委托, 自定义事件)`            | **一模一样**                       |
 
 **同一个 `BlueprintAssignable` 属性，两种宿主 → 两种呈现。** 变量有「实例」可以指，所以给你一颗 Bind 节点；异步节点的对象还不存在，唯一能指的「靶子」就是节点自己，于是 UE 干脆把绑定入口画在节点上。
 
 **再强调：白箭头「长得像 exec」是假象**（源码 line 151 写死的就是 `PC_Exec`）：
 
-| | `Then`（真 exec） | `Cool Down Start`（假 exec） |
-|---|---|---|
-| 语义 | 这行做完了，继续往下 | **在这里注册一个回调** |
-| 接上后立刻执行吗 | 立刻 | **不立刻**，等 `Broadcast` |
-| 能接几个 | 多个 | 多个（多播） |
+|          | `Then`（真 exec） | `Cool Down Start`（假 exec） |
+| -------- | -------------- | ------------------------- |
+| 语义       | 这行做完了，继续往下     | **在这里注册一个回调**             |
+| 接上后立刻执行吗 | 立刻             | **不立刻**，等 `Broadcast`     |
+| 能接几个     | 多个             | 多个（多播）                    |
+
 
 ### 41.8 两种委托：原生 vs dynamic（本项目里同时用了这两种）
 
-| | `CoolDownStart` / `CoolDownEnd` | ASC 的那两个 |
-|---|---|---|
-| 宏 | `DECLARE_**DYNAMIC**_MULTICAST_...` | `DECLARE_MULTICAST_...` |
-| 类型 | **dynamic 委托** | **原生委托** |
-| 内部存什么 | **函数名字符串**（靠反射找） | **C++ 函数指针**（直接调） |
-| 绑什么 | 必须是 UFunction | 普通成员函数即可 |
-| 蓝图能绑吗 | ✅ 能 | ❌ 不能 |
-| 需要 `UFUNCTION()` 吗 | 绑它的蓝图事件天生是 UFunction | **不需要** |
+|                    | `CoolDownStart` / `CoolDownEnd`     | ASC 的那两个                |
+| ------------------ | ----------------------------------- | ----------------------- |
+| 宏                  | `DECLARE_**DYNAMIC**_MULTICAST_...` | `DECLARE_MULTICAST_...` |
+| 类型                 | **dynamic 委托**                      | **原生委托**                |
+| 内部存什么              | **函数名字符串**（靠反射找）                    | **C++ 函数指针**（直接调）       |
+| 绑什么                | 必须是 UFunction                       | 普通成员函数即可                |
+| 蓝图能绑吗              | ✅ 能                                 | ❌ 不能                    |
+| 需要 `UFUNCTION()` 吗 | 绑它的蓝图事件天生是 UFunction                | **不需要**                 |
 
 这正好解释了你代码里的一个「不对称」：
 
@@ -4573,8 +4681,9 @@ AbilitySystemComponent->OnActiveGameplayEffectAddedDelegateToSelf.AddUObject(thi
 CoolDownStart.Broadcast(HighestTime);
 ```
 
-> **一句话**：原生委托走「函数指针」，dynamic 委托走「函数名 + 反射」。
+> **一句话**：原生委托走「函数指针」，dynamic 委托走「函数名 + 反射」。  
 > 前者蓝图看不见，后者蓝图能绑。**异步节点的全部工作，就是把左边翻译成右边。**
+
 
 ### 41.9 `Broadcast` 的完整链路（含 UHT 生成的证据）
 
@@ -4664,11 +4773,11 @@ K2Node_BaseAsyncTask.cpp:170   CreatePin(EGPD_Output, ..., Param->GetFName());
 
 **⑥ 参数是你定的，不是 UE 给的**：
 
-| 你写 | 蓝图上出现 |
-|---|---|
-| `_OneParam(..., float, TimeRemaining)` | 绿色脚 `Time Remaining`（float） |
-| `_TwoParams(..., float, Remaining, bool, bStarted)` | 绿色脚**两颗** |
-| `DECLARE_DYNAMIC_MULTICAST_DELEGATE()`（无参） | **一颗都没有**，只有白箭头 |
+| 你写                                                  | 蓝图上出现                       |
+| --------------------------------------------------- | --------------------------- |
+| `_OneParam(..., float, TimeRemaining)`              | 绿色脚 `Time Remaining`（float） |
+| `_TwoParams(..., float, Remaining, bool, bStarted)` | 绿色脚**两颗**                   |
+| `DECLARE_DYNAMIC_MULTICAST_DELEGATE()`（无参）          | **一颗都没有**，只有白箭头             |
 
 **注意参数个数不一样**：
 
@@ -4686,11 +4795,13 @@ ASC 原生委托给 OnActiveEffectAdded 的参数（3 个）：
 
 > 绿色脚是**节点上的输出脚**，它把值送出来；**不是**自动塞进事件体，你得自己拖线过去用。
 
+
 ### 41.10 什么时候需要异步节点 —— 两条路线对比
 
 **判据一句话**：
 
 > ## **你能不能改到「发信号的那一行」？**
+>
 > - **能** → 用普通 dynamic 委托 + 蓝图 `Bind Event`（路线 B，最省事）
 > - **不能**（引擎内部、原生委托）→ 要么写转发委托，要么写异步节点
 > - 再看**是不是「一次性任务」**：是 → 异步节点更合适（自带结束）
@@ -4714,17 +4825,18 @@ void UMy_AuraAbilitySystemComponent::OnGEEffectAdded(...)
 
 蓝图：`Get Aura ASC → Bind Event to On Cooldown Started`。
 
-| | 路线 B：转发委托 | 路线 A：异步节点 |
-|---|---|---|
-| 额外类 | 不加新类 | 加一个 `UBlueprintAsyncActionBase` 子类 |
-| 委托放哪 | **必须找宿主对象**（ASC / Character） | **不用宿主**，节点自己造 |
-| 蓝图怎么用 | 先拿到对象，再 Bind Event | 在 Event Graph 里直接拖白箭头 |
-| 生命周期 | 委托**常驻**，永远挂着 | `EndTask()` 明确结束，用完就扔 |
-| 换监听对象 | 得换宿主或重写 | 参数传不同 ASC 即可，同一节点通用 |
-| 适合 | **长期存在、多人多地都要听的广播** | **一次性的、有始有终的任务** |
+|       | 路线 B：转发委托                    | 路线 A：异步节点                          |
+| ----- | ---------------------------- | ---------------------------------- |
+| 额外类   | 不加新类                         | 加一个 `UBlueprintAsyncActionBase` 子类 |
+| 委托放哪  | **必须找宿主对象**（ASC / Character） | **不用宿主**，节点自己造                     |
+| 蓝图怎么用 | 先拿到对象，再 Bind Event           | 在 Event Graph 里直接拖白箭头              |
+| 生命周期  | 委托**常驻**，永远挂着                | `EndTask()` 明确结束，用完就扔              |
+| 换监听对象 | 得换宿主或重写                      | 参数传不同 ASC 即可，同一节点通用                |
+| 适合    | **长期存在、多人多地都要听的广播**          | **一次性的、有始有终的任务**                   |
 
-> **不是「必须用异步节点」，而是「蓝图没法直接绑 ASC 的委托」。** 两条路都通，教程选 A 是风格偏好。
+> **不是「必须用异步节点」，而是「蓝图没法直接绑 ASC 的委托」。** 两条路都通，教程选 A 是风格偏好。  
 > 另外：GAS 引擎自带一批异步节点（`UAbilityAsync_WaitGameplayTagAdded` / `WaitAttributeChanged` / `WaitGameplayEffectApplied`…），**先翻引擎有没有现成的，再决定自己写。**
+
 
 ### 41.11 生命周期：为什么 `EndTask` 必须调
 
@@ -4756,7 +4868,7 @@ InnerCollector.AddReferencedObject(Object, ...);   // 有这个标记 → 强引
 
 翻译成人话：
 
-> 蓝图节点之间的连线（局部变量）默认是**弱引用** —— 这是故意的，否则一个 Latent 节点会把对象钉死一辈子。
+> 蓝图节点之间的连线（局部变量）默认是**弱引用** —— 这是故意的，否则一个 Latent 节点会把对象钉死一辈子。  
 > 但异步节点需要「活到任务结束」，所以基类在构造时给自己盖了个章：**「我这个持久帧里的引用，当强引用算。」**
 
 ```
@@ -4769,13 +4881,13 @@ EndTask() → SetReadyToDestroy() → ClearFlags(RF_StrongRefOnFrame) → 下次
 
 ### 41.12 本章一句话总结
 
-**异步节点不是「C++ 主动通知蓝图」的唯一方式，而是「当发信号的那一行你改不到时」的翻译官。
-工厂函数是它的门票（引擎规定必须有），白箭头是它替你造的绑定入口，
+**异步节点不是「C++ 主动通知蓝图」的唯一方式，而是「当发信号的那一行你改不到时」的翻译官。  
+工厂函数是它的门票（引擎规定必须有），白箭头是它替你造的绑定入口，  
 `Broadcast` 是你自己主动发起的那一次调用 —— 中间隔着你的 C++ 代码，参数也是你重新挑过的。**
 
 **记忆口诀**：
 
-> **能改到发信号那一行 → 普通委托就够了。**
+> **能改到发信号那一行 → 普通委托就够了。**  
 > **改不到（引擎内部的事）→ 要么自己转发，要么雇个临时工（异步节点）。**
 
 ---
@@ -4803,41 +4915,43 @@ OnSpellGlobeReassign.Broadcast(AbilityTag);      // ← 新增：通知球体刷
 
 这正是第 40.4 节复查问题 #5（`OnAbilityEquipped` 缺少收尾）的**另一种解法**：
 
-| 做法 | 机制 | 特点 |
-|---|---|---|
-| **教程**：`GlobeDeselect()` | 清空 `SelectedAbility` 并广播「取消选中」 | 描述面板**整个清空**，用户刚看到的技能信息没了 |
-| **本实现**：`OnSpellGlobeReassign.Broadcast(AbilityTag)` | 只广播「这个技能变了」，怎么做交给蓝图 | 描述面板可以**保留**，只刷新球体上的槽位显示 |
+| 做法                                                   | 机制                             | 特点                        |
+| ---------------------------------------------------- | ------------------------------ | ------------------------- |
+| **教程**：`GlobeDeselect()`                             | 清空 `SelectedAbility` 并广播「取消选中」 | 描述面板**整个清空**，用户刚看到的技能信息没了 |
+| **本实现**：`OnSpellGlobeReassign.Broadcast(AbilityTag)` | 只广播「这个技能变了」，怎么做交给蓝图            | 描述面板可以**保留**，只刷新球体上的槽位显示  |
 
 > **设计取舍**：教程是「一刀切清空」，本实现是「广播事实，让 UI 自己决定」——后者更灵活，也更符合"Controller 只负责通知，不负责决定 UI 长什么样"的分层原则。
 
+
 ### 42.3 SpellMenu 功能清单（收尾核对）
 
-| 功能 | 入口 | 数据流 |
-|---|---|---|
-| 开关菜单 | 按 Tab | `My_AuraPlayerController` → HUD 切 UI 模式 |
-| 点击技能球 → 显示描述 | `My_WBP_SpellGlobe_Button` | `SpellGlobeSelected` → `OnAbilityInfo` |
-| 升级按钮（Enable 判定） | `EquippedButtonPressed` | StatusTag + SpellPoint 决定（见第 35 章） |
-| 装备按钮 → 进入选槽模式 | `EquippedButtonPressed` | `OnWaitForEquipSelection` 广播 |
-| 点槽位 → 装备 | `My_WBP_Equipted_Button` | `EquipSpellRowGlobePressed` → ASC `ServerEquipAbility`（见第 39 章） |
-| 装备后刷新 HUD 图标 | — | ASC `OnAbilityEquipped` → `My_OverlayWidgetController`（两次 `OnAbilityInfo` 广播：清旧槽 + 填新槽） |
-| 装备后刷新球体 | — | `OnStopWaitForEquipSelection` + **`OnSpellGlobeReassign`**（本次新增） |
+| 功能              | 入口                         | 数据流                                                                                     |
+| --------------- | -------------------------- | --------------------------------------------------------------------------------------- |
+| 开关菜单            | 按 Tab                      | `My_AuraPlayerController` → HUD 切 UI 模式                                                 |
+| 点击技能球 → 显示描述    | `My_WBP_SpellGlobe_Button` | `SpellGlobeSelected` → `OnAbilityInfo`                                                  |
+| 升级按钮（Enable 判定） | `EquippedButtonPressed`    | StatusTag + SpellPoint 决定（见第 35 章）                                                      |
+| 装备按钮 → 进入选槽模式   | `EquippedButtonPressed`    | `OnWaitForEquipSelection` 广播                                                            |
+| 点槽位 → 装备        | `My_WBP_Equipted_Button`   | `EquipSpellRowGlobePressed` → ASC `ServerEquipAbility`（见第 39 章）                         |
+| 装备后刷新 HUD 图标    | —                          | ASC `OnAbilityEquipped` → `My_OverlayWidgetController`（两次 `OnAbilityInfo` 广播：清旧槽 + 填新槽） |
+| 装备后刷新球体         | —                          | `OnStopWaitForEquipSelection` + **`OnSpellGlobeReassign`**（本次新增）                        |
 
 ### 42.4 一句话总结
 
-**装备功能的最后一块拼图不是"多调一个函数"，而是"用广播替代清空"——
-Controller 只广播事实（哪个技能变了），把"UI 该长什么样"留给蓝图决定。
+**装备功能的最后一块拼图不是"多调一个函数"，而是"用广播替代清空"——  
+Controller 只广播事实（哪个技能变了），把"UI 该长什么样"留给蓝图决定。  
 这也是整个 SpellMenu 从头到尾一直遵循的分层原则。**
 
 ---
 
 ## 四十三、构建速度排查：磁盘、UBT 并行、.uproject vs .sln
 
+
 ### 43.1 真正的瓶颈：项目在机械硬盘上
 
-| 盘符 | 物理盘（注册表 `disk\Enum`） | 介质 | 容量 | 可用 |
-|---|---|---|---|---|
-| **C:** | `NVMe KINGSTON SNVS500` | ✅ **NVMe SSD** | 465 GB | 只剩 53 GB |
-| **D:** | `WDC WD10EZEX-00BBHA0` | ❌ **7200 转机械硬盘** | 932 GB | 512 GB |
+| 盘符     | 物理盘（注册表 `disk\Enum`）    | 介质               | 容量     | 可用       |
+| ------ | ----------------------- | ---------------- | ------ | -------- |
+| **C:** | `NVMe KINGSTON SNVS500` | ✅ **NVMe SSD**   | 465 GB | 只剩 53 GB |
+| **D:** | `WDC WD10EZEX-00BBHA0`  | ❌ **7200 转机械硬盘** | 932 GB | 512 GB   |
 
 而**所有关键路径都在 D 盘**：
 
@@ -4850,27 +4964,28 @@ D:\UE5 Project\...\Intermediate      ← 2.35 GB，obj / 响应文件 / PCH
 D:\UE5 Project\...\Binaries          ← 0.17 GB，DLL / PDB
 ```
 
-| | 7200 转机械 | 入门 NVMe | 倍数 |
-|---|---|---|---|
-| 顺序读 | ~150 MB/s | ~1500~2000 MB/s | 10~13× |
-| **4K 随机读 IOPS** | ~100~150 | ~40,000+ | **约 300×** |
-| 访问延迟 | ~8~12 ms | ~0.1 ms | ~100× |
+|                 | 7200 转机械   | 入门 NVMe           | 倍数         |
+| --------------- | ---------- | ----------------- | ---------- |
+| 顺序读             | ~150 MB/s  | ~~1500~~2000 MB/s | 10~13×     |
+| **4K 随机读 IOPS** | ~~100~~150 | ~40,000+          | **约 300×** |
+| 访问延迟            | ~~8~~12 ms | ~0.1 ms           | ~100×      |
 
-**编译/链接恰好是「大量小文件 + 随机读写」** —— 机械盘最怕的场景。
+**编译/链接恰好是「大量小文件 + 随机读写」** —— 机械盘最怕的场景。  
 再加上内存被 Rider 占了 10.5 GB（可用只剩 7~11 GB），那个 1.7 GB 的 PCH **缓存不住，每个 `cl.exe` 都要从机械盘重读**。
 
-> ⚠️ **注意**：慢的原因**不是「盘符叫 D」**，而是「D 那块盘是机械硬盘」。
+> ⚠️ **注意**：慢的原因**不是「盘符叫 D」**，而是「D 那块盘是机械硬盘」。  
 > 页面文件（`c:\pagefile.sys`）和 Rider 缓存（`%LOCALAPPDATA%\JetBrains`）都已经在 SSD 上，**这两处是对的**。
 
 **可行的改善**（按性价比）：
 
-| 方案 | 成本 | 收益 |
-|---|---|---|
-| 把 `Intermediate` + `Binaries`（共 2.5 GB）用 **junction** 挪到 C 盘 | 0 | PCH 读取 + obj/PDB 写入全上 SSD |
-| 加一块 SSD（1TB SATA 即可），引擎+项目整体搬过去 | 一块盘 | 根本解（连引擎头文件、`.lib` 都上 SSD） |
-| 日常用 Live Coding（跳过链接 = 跳过最大一笔磁盘写入） | 0 | 在机械盘上尤其明显 |
+| 方案                                                           | 成本  | 收益                        |
+| ------------------------------------------------------------ | --- | ------------------------- |
+| 把 `Intermediate` + `Binaries`（共 2.5 GB）用 **junction** 挪到 C 盘 | 0   | PCH 读取 + obj/PDB 写入全上 SSD |
+| 加一块 SSD（1TB SATA 即可），引擎+项目整体搬过去                              | 一块盘 | 根本解（连引擎头文件、`.lib` 都上 SSD） |
+| 日常用 Live Coding（跳过链接 = 跳过最大一笔磁盘写入）                           | 0   | 在机械盘上尤其明显                 |
 
 > ⚠️ 删 junction 必须用 `cmd /c rmdir`；**不要用 `Remove-Item -Recurse`**（某些 PowerShell 版本会穿透联接删掉真实内容）。
+
 
 ### 43.2 UBT 的并行数是怎么算的
 
@@ -4890,7 +5005,7 @@ if (MemoryPerActionBytes > 0)
 }
 ```
 
-**关键坑：`Target.cs` 里的 `MemoryPerActionGB` 只能调大，不能调小。**
+**关键坑：`Target.cs` 里的 `MemoryPerActionGB` 只能调大，不能调小。**  
 `ParallelExecutor.cs:44 / 98`：
 
 ```csharp
@@ -4902,23 +5017,24 @@ double MemoryPerActionBytesComputed = Math.Max(MemoryPerActionBytes, MemoryPerAc
 
 所以：
 
-| 写什么 | 结果 |
-|---|---|
-| `MemoryPerActionGB = 0.9` | ❌ **无效** —— `Max(1.5, 0.9) = 1.5` |
-| `MemoryPerActionGB = 3.0` | ✅ 生效，但**更保守**（并行数变少） |
-| 想真正放开 | 只能改 `%APPDATA%\Unreal Engine\UnrealBuildTool\BuildConfiguration.xml` 里的 `MemoryPerActionBytes`（源码注释：*Set to 0 to disable free memory checking*） |
+| 写什么                       | 结果                                                                                                                                              |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MemoryPerActionGB = 0.9` | ❌ **无效** —— `Max(1.5, 0.9) = 1.5`                                                                                                               |
+| `MemoryPerActionGB = 3.0` | ✅ 生效，但**更保守**（并行数变少）                                                                                                                            |
+| 想真正放开                     | 只能改 `%APPDATA%\Unreal Engine\UnrealBuildTool\BuildConfiguration.xml` 里的 `MemoryPerActionBytes`（源码注释：*Set to 0 to disable free memory checking*） |
 
-> **而且就算放开了收益也很小**：`Building 8 actions with 7 processes` —— 8 个动作只差 1 个并行位；
+> **而且就算放开了收益也很小**：`Building 8 actions with 7 processes` —— 8 个动作只差 1 个并行位；  
 > 而**链接必须等所有编译完成**，关键路径几乎不变。
+
 
 ### 43.3 `.uproject` vs `.sln`
 
-| | `Aura.uproject`（0.7 KB） | `Aura.sln`（3.3 KB） |
-|---|---|---|
-| 是什么 | **项目的源头**（JSON） | **给 IDE 看的工程索引** |
-| 谁生成 | 你 / UE 编辑器 | **UBT 自动生成** |
-| 谁认它 | UE 编辑器、UBT、打包 | 只有 IDE（VS / Rider） |
-| 删了会怎样 | ❌ 项目没了 | ✅ 重新生成即可 |
+|       | `Aura.uproject`（0.7 KB） | `Aura.sln`（3.3 KB） |
+| ----- | ----------------------- | ------------------ |
+| 是什么   | **项目的源头**（JSON）         | **给 IDE 看的工程索引**   |
+| 谁生成   | 你 / UE 编辑器              | **UBT 自动生成**       |
+| 谁认它   | UE 编辑器、UBT、打包           | 只有 IDE（VS / Rider） |
+| 删了会怎样 | ❌ 项目没了                  | ✅ 重新生成即可           |
 
 ```
 Aura.uproject  +  Aura.Build.cs  +  AuraEditor.Target.cs   ← 源头（你维护）
@@ -4930,16 +5046,16 @@ Aura.sln  +  Intermediate\ProjectFiles\{UE5,Aura}.vcxproj  ← 生成物
 Rider / Visual Studio
 ```
 
-**一个很有说明力的细节**：`Aura.sln` 被 git 跟踪，但它引用的两个 `.vcxproj` 在 `Intermediate\` 下、被 `.gitignore` 排除。
-→ 别人克隆仓库后，`Aura.sln` 是个**空壳**，必须先 `GenerateProjectFiles`。
+**一个很有说明力的细节**：`Aura.sln` 被 git 跟踪，但它引用的两个 `.vcxproj` 在 `Intermediate\` 下、被 `.gitignore` 排除。  
+→ 别人克隆仓库后，`Aura.sln` 是个**空壳**，必须先 `GenerateProjectFiles`。  
 → **这就证明了 `.sln` 是派生物。**
 
 **为什么 Rider 两个都能打开**：它装了两套集成。
 
-| 打开 | 机制 | 能力 |
-|---|---|---|
+| 打开              | 机制                             | 能力                                                  |
+| --------------- | ------------------------------ | --------------------------------------------------- |
 | **`.uproject`** | **Rider for Unreal Engine** 插件 | 全功能（蓝图索引、`.uasset` 跳转、Target/Config 下拉、Live Coding） |
-| `.sln` | 通用 C++ / MSBuild | 能编译能跳转，缺 UE 专属功能 |
+| `.sln`          | 通用 C++ / MSBuild               | 能编译能跳转，缺 UE 专属功能                                    |
 
 JetBrains [官方文档](https://www.jetbrains.com/help/rider/2022.3/Unreal_Engine__Before_You_Start.html)原话：
 
@@ -4949,66 +5065,68 @@ JetBrains [官方文档](https://www.jetbrains.com/help/rider/2022.3/Unreal_Engi
 
 ### 43.4 一句话总结
 
-**慢的不是"哪个盘符"，是"哪块盘"。D 盘是机械硬盘，而引擎 + 项目 + 所有编译产物都在上面 —— 这才是"改 2 行也慢"的头号原因；
-`MemoryPerActionGB` 调小无效（被 1.5 GB 地板吃掉），因为瓶颈根本不是并行度；
+**慢的不是"哪个盘符"，是"哪块盘"。D 盘是机械硬盘，而引擎 + 项目 + 所有编译产物都在上面 —— 这才是"改 2 行也慢"的头号原因；  
+`MemoryPerActionGB` 调小无效（被 1.5 GB 地板吃掉），因为瓶颈根本不是并行度；  
 `.uproject` 是源、`.sln` 是 UBT 生成的派生物，日常开 `.uproject`。**
 
 ---
 
 ## 四十四、伤害全链路 + 两套属性回调
 
-> 本章把「一次火球从按键到落血」完整串一遍，并回答三个最容易混的问题：
-> ① `SetByCaller` 和 `EffectContext` 谁管什么；② `ExecCalc` 什么时候被调用；
+> 本章把「一次火球从按键到落血」完整串一遍，并回答三个最容易混的问题：  
+> ① `SetByCaller` 和 `EffectContext` 谁管什么；② `ExecCalc` 什么时候被调用；  
 > ③ `PostGameplayEffectExecute` 和 `PostAttributeChange` 有什么区别。
 
 ### 44.1 核心认知：伤害是「两段式」的
 
 **「写配方」和「算伤害」是两个时间点，中间隔着火球的飞行时间。**
 
-| 阶段 | 时刻 | 谁在跑 | 干了什么 |
-|---|---|---|---|
-| **写配方** | 技能激活时 | `SpawnProjectile` | 造 Spec + 填伤害数字（**不算**） |
-| 飞行 | 中间几秒 | `AMy_ProjectileActor` | GAS 完全不参与 |
-| **算伤害** | **火球撞到人** | `My_ExeCalc_Damage` | 这才是计算 |
-| 落血 | 紧接着 | `PostGameplayEffectExecute` | 扣血 / 飘字 / 死亡 |
+| 阶段      | 时刻        | 谁在跑                         | 干了什么                   |
+| ------- | --------- | --------------------------- | ---------------------- |
+| **写配方** | 技能激活时     | `SpawnProjectile`           | 造 Spec + 填伤害数字（**不算**） |
+| 飞行      | 中间几秒      | `AMy_ProjectileActor`       | GAS 完全不参与              |
+| **算伤害** | **火球撞到人** | `My_ExeCalc_Damage`         | 这才是计算                  |
+| 落血      | 紧接着       | `PostGameplayEffectExecute` | 扣血 / 飘字 / 死亡           |
 
-**类比**：`MakeOutgoingSpec` = 拿空白处方笺；`SetSetByCallerMagnitude` = 在处方上写「火焰 20」；
+**类比**：`MakeOutgoingSpec` = 拿空白处方笺；`SetSetByCallerMagnitude` = 在处方上写「火焰 20」；  
 火球 = 快递员；`ApplyGameplayEffectSpecToSelf` = 把处方交给药房；`ExecCalc` = **药房按处方配药**。
+
 
 ### 44.2 完整链路（16 步，含行号）
 
-| # | 时刻 | 位置 | 关键代码 |
-|---|---|---|---|
-| 1 | 按 1 | PlayerController → ASC | `AbilityInputTagHeld` → `TryActivateAbility` |
-| 2 | GA 激活 | `GA_FireBolt`（**蓝图**） | `ActivateAbility` |
-| 3 | 等鼠标 | WaitTargetData Task | 异步 |
-| 4 | 生成火球 | `My_AuraProjectileSpell.cpp` | `SpawnProjectile` |
-| 5 | **写配方** | 同上 `:60` | `MakeOutgoingSpec` ← **不计算** |
-| 6 | **填数字** | 同上 `:65` | `SetSetByCallerMagnitude` |
-| 7 | 交出 Spec | 同上 `:67` | `Projectile->DamageEffectSpecHandle = ...` |
-| 8 | **火球飞行** | `AMy_ProjectileActor` | GAS 不参与 |
-| 9 | 命中 | `My_ProjectileActor.cpp:44` | `OnSphereOverlap` |
-| 10 | **执行 GE** | 同上 `:73` | `ApplyGameplayEffectSpecToSelf` |
-| 11 | **算伤害** | `My_ExeCalc_Damage.cpp:64` | `Execute_Implementation` |
-| 12 | 抓属性 | 同上 `:110-119` | `AttemptCalculateCapturedAttributeMagnitude` |
-| 13 | **读回伤害** | 同上 `:150` | `GetSetByCallerMagnitude` |
-| 14 | 输出 | 同上 `:219` | `AddOutputModifier(IncomingDamage)` |
-| 15 | **扣血** | `My_AuraAttributeSet.cpp:126` | `PostGameplayEffectExecute` |
-| 16 | 飘字/死亡 | 同上 `:161 / :174` | `Die()` / `ShowDamageText` |
+| #  | 时刻        | 位置                            | 关键代码                                         |
+| -- | --------- | ----------------------------- | -------------------------------------------- |
+| 1  | 按 1       | PlayerController → ASC        | `AbilityInputTagHeld` → `TryActivateAbility` |
+| 2  | GA 激活     | `GA_FireBolt`（**蓝图**）         | `ActivateAbility`                            |
+| 3  | 等鼠标       | WaitTargetData Task           | 异步                                           |
+| 4  | 生成火球      | `My_AuraProjectileSpell.cpp`  | `SpawnProjectile`                            |
+| 5  | **写配方**   | 同上 `:60`                      | `MakeOutgoingSpec` ← **不计算**                 |
+| 6  | **填数字**   | 同上 `:65`                      | `SetSetByCallerMagnitude`                    |
+| 7  | 交出 Spec   | 同上 `:67`                      | `Projectile->DamageEffectSpecHandle = ...`   |
+| 8  | **火球飞行**  | `AMy_ProjectileActor`         | GAS 不参与                                      |
+| 9  | 命中        | `My_ProjectileActor.cpp:44`   | `OnSphereOverlap`                            |
+| 10 | **执行 GE** | 同上 `:73`                      | `ApplyGameplayEffectSpecToSelf`              |
+| 11 | **算伤害**   | `My_ExeCalc_Damage.cpp:64`    | `Execute_Implementation`                     |
+| 12 | 抓属性       | 同上 `:110-119`                 | `AttemptCalculateCapturedAttributeMagnitude` |
+| 13 | **读回伤害**  | 同上 `:150`                     | `GetSetByCallerMagnitude`                    |
+| 14 | 输出        | 同上 `:219`                     | `AddOutputModifier(IncomingDamage)`          |
+| 15 | **扣血**    | `My_AuraAttributeSet.cpp:126` | `PostGameplayEffectExecute`                  |
+| 16 | 飘字/死亡     | 同上 `:161 / :174`              | `Die()` / `ShowDamageText`                   |
 
-> ⚠️ **`My_AuraFireBolt.cpp` 里只有两个描述函数**，`SpawnProjectile` 在 C++ 里**没有任何调用点**
+> ⚠️ **`My_AuraFireBolt.cpp` 里只有两个描述函数**，`SpawnProjectile` 在 C++ 里**没有任何调用点**  
 > —— 说明"生成火球"的逻辑在**蓝图 `GA_FireBolt`** 的 Event Graph 里。
+
 
 ### 44.3 ★ 两条数据通道（最容易混的地方）
 
-| | **SetByCaller** | **EffectContext** |
-|---|---|---|
-| 方向 | **进去** ⬇ | **出来** ⬆ |
-| 路径 | 技能 → Spec → ExecCalc | ExecCalc → Context → 外部 |
-| 写入时机 | **创建 Spec 时**（`:65`） | **ExecCalc 执行中**（`:178 / :207`） |
-| 读出时机 | **ExecCalc 中**（`:150`） | **GE 执行完之后**（`AttributeSet:172-173`） |
-| 装什么 | `TMap<FGameplayTag, float>` | 你自定义的字段 |
-| 用途 | 把技能配好的数值**送进去算** | 把算出来的结果**带出来** |
+|      | **SetByCaller**             | **EffectContext**                    |
+| ---- | --------------------------- | ------------------------------------ |
+| 方向   | **进去** ⬇                    | **出来** ⬆                             |
+| 路径   | 技能 → Spec → ExecCalc        | ExecCalc → Context → 外部              |
+| 写入时机 | **创建 Spec 时**（`:65`）        | **ExecCalc 执行中**（`:178 / :207`）      |
+| 读出时机 | **ExecCalc 中**（`:150`）      | **GE 执行完之后**（`AttributeSet:172-173`） |
+| 装什么  | `TMap<FGameplayTag, float>` | 你自定义的字段                              |
+| 用途   | 把技能配好的数值**送进去算**            | 把算出来的结果**带出来**                       |
 
 **一句话**：
 
@@ -5017,20 +5135,21 @@ SetByCaller  = 【进去】的通道   （技能 → 计算）
 EffectContext = 【出来】的通道   （计算 → 结果使用方 / 客户端）
 ```
 
-**为什么 Debuff 必须用 Context？** 因为"这次到底有没有触发 debuff"是 ExecCalc 执行时**随机**出来的
+**为什么 Debuff 必须用 Context？** 因为"这次到底有没有触发 debuff"是 ExecCalc 执行时**随机**出来的  
 （`ExecCalc_Damage.cpp:87` `FMath::RandRange(1,100) < 几率`）——创建 Spec 时根本不存在，SetByCaller 帮不上忙。
 
 **为什么不能塞进属性里？** 因为 `IncomingDamage` 用完立刻被清零（`My_AuraAttributeSet.cpp:149` `SetIncomingDamage(0.f)`），装不住。
 
+
 ### 44.4 ★ ExecCalc 有**两个出口**（不是"所有东西都放 Context"）
 
-| | **出口 A：改属性** | **出口 B：带元数据** |
-|---|---|---|
-| API | `OutExecutionOutput.AddOutputModifier(...)` | 往 `Spec.GetContext()` 写字段 |
-| 放什么 | **数值本身** | **关于这次事件的描述** |
-| 你的代码 | `My_ExeCalc_Damage.cpp:219-223` → `IncomingDamage` | `:178 / :207` → 暴击、格挡（将来 Debuff） |
-| 谁读 | 引擎（GE 系统自动改属性） | **你自己** |
-| 为什么走这条 | 属性是 GE 系统的本职 | "是不是暴击"**没有对应属性**，装不住 |
+|        | **出口 A：改属性**                                       | **出口 B：带元数据**                    |
+| ------ | -------------------------------------------------- | -------------------------------- |
+| API    | `OutExecutionOutput.AddOutputModifier(...)`        | 往 `Spec.GetContext()` 写字段        |
+| 放什么    | **数值本身**                                           | **关于这次事件的描述**                    |
+| 你的代码   | `My_ExeCalc_Damage.cpp:219-223` → `IncomingDamage` | `:178 / :207` → 暴击、格挡（将来 Debuff） |
+| 谁读     | 引擎（GE 系统自动改属性）                                     | **你自己**                          |
+| 为什么走这条 | 属性是 GE 系统的本职                                       | "是不是暴击"**没有对应属性**，装不住            |
 
 ```cpp
 // 出口 A
@@ -5041,21 +5160,24 @@ OutExecutionOutput.AddOutputModifier(FGameplayModifierEvaluatedData(
 UMy_AuraAbilitySystemLibrary::SetIsCriticalHit(EffectContextHandle, bIsCritical);             // :207
 ```
 
+
 ### 44.5 自定义 EffectContext：为什么必须是 Struct、为什么单独一个文件
 
-**它是什么**：跟着 GE 走的「随身包裹」。每次施法 `MakeEffectContext()` 造一个，
+**它是什么**：跟着 GE 走的「随身包裹」。每次施法 `MakeEffectContext()` 造一个，  
 跟着 Spec 走完「ExecCalc → GE 执行结束 → PostGameplayEffectExecute → 复制到客户端」。
 
 **为什么必须是 USTRUCT**：
 
-| 原因 | 说明 |
-|---|---|
-| 基类就是 USTRUCT | `FGameplayEffectContext` 本身就是，你只能跟着 |
-| 网络复制 | 需要 `NetSerialize` + `TStructOpsTypeTraits<WithNetSerializer=true>` |
-| 反射 | `GetScriptStruct()` 让引擎知道反序列化用哪个类型 |
-| 会被复制多次 | 所以必须实现 `Duplicate()`（含 HitResult 深拷贝） |
+| 原因           | 说明                                                                 |
+| ------------ | ------------------------------------------------------------------ |
+| 基类就是 USTRUCT | `FGameplayEffectContext` 本身就是，你只能跟着                                |
+| 网络复制         | 需要 `NetSerialize` + `TStructOpsTypeTraits<WithNetSerializer=true>` |
+| 反射           | `GetScriptStruct()` 让引擎知道反序列化用哪个类型                                 |
+| 会被复制多次       | 所以必须实现 `Duplicate()`（含 HitResult 深拷贝）                              |
 
 **为什么单独一个文件（不放进 `My_AuraDamageGameplayAbility.h`）**：
+
+
 
 ```
         Ability（逻辑层）        My_AuraDamageGameplayAbility
@@ -5069,18 +5191,18 @@ UMy_AuraAbilitySystemLibrary::SetIsCriticalHit(EffectContextHandle, bIsCritical)
 
 - 它被 **Ability / ExecCalc / AttributeSet / Globals 四个层共享**
 - 放进 GA 的头文件 → **数据层反过来依赖技能层**（层次颠倒）+ 拉进一堆 GAS 依赖
-- **老实说这不是编译器硬性规定**：技术上可以在任何头文件里（类外面）声明 `USTRUCT`，共享同一个 `.generated.h`
+- **老实说这不是编译器硬性规定**：技术上可以在任何头文件里（类外面）声明 `USTRUCT`，共享同一个 `.generated.h`  
   —— 真正的原因是「分层」和「共享」，**不是 UHT 不允许**
 
 **5 个使用触点**（少一个机制就不生效）：
 
-| # | 位置 | 作用 |
-|---|---|---|
-| 1 | `Config/DefaultGame.ini:8`<br>`+AbilitySystemGlobalsClassName="/Script/Aura.MyAbilitySystemGlobals"` | ★ **全局注册** |
-| 2 | `MyAbilitySystemGlobals.cpp:9` | ★ **工厂**：`return new FMY_AuraGamePlayEffectContext();` |
-| 3 | `My_AuraAbilityTypes.cpp` | `NetSerialize` 实现 |
-| 4 | `My_AuraAbilitySystemLibrary.cpp:139-169` | **收口**：`Get/Set` 辅助，内部 `static_cast` |
-| 5 | `My_ExeCalc_Damage.cpp:178/207`（写）<br>`My_AuraAttributeSet.cpp:172-173`（读） | 写入端 / 读取端 |
+| # | 位置                                                                                                     | 作用                                                     |
+| - | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| 1 | `Config/DefaultGame.ini:8`<br />`+AbilitySystemGlobalsClassName="/Script/Aura.MyAbilitySystemGlobals"` | ★ **全局注册**                                             |
+| 2 | `MyAbilitySystemGlobals.cpp:9`                                                                         | ★ **工厂**：`return new FMY_AuraGamePlayEffectContext();` |
+| 3 | `My_AuraAbilityTypes.cpp`                                                                              | `NetSerialize` 实现                                      |
+| 4 | `My_AuraAbilitySystemLibrary.cpp:139-169`                                                              | **收口**：`Get/Set` 辅助，内部 `static_cast`                   |
+| 5 | `My_ExeCalc_Damage.cpp:178/207`（写）<br />`My_AuraAttributeSet.cpp:172-173`（读）                           | 写入端 / 读取端                                              |
 
 **⚠️ `NetSerialize` 的位掩码坑**：
 
@@ -5090,11 +5212,12 @@ if (bIsCriticalHit) RepBits |= 1 << 8;
 Ar.SerializeBits(&RepBits, 9);      // ★ 9 = 最大位号 + 1
 ```
 
-**加字段必须同时改这个数字，否则新字段静默丢失、不报错。**
+**加字段必须同时改这个数字，否则新字段静默丢失、不报错。**  
 （`FBitReader::SerializeBits` 是精确按位：`BitReader.h:74` `Pos += LengthBits`，不取整到字节）
 
-> 🔍 顺手发现：教程的 `AuraAbilityTypes.cpp` 用了 **0~19 共 20 位**，但写的是 `SerializeBits(&RepBits, 19)`
+> 🔍 顺手发现：教程的 `AuraAbilityTypes.cpp` 用了 **0~19 共 20 位**，但写的是 `SerializeBits(&RepBits, 19)`  
 > —— bit 19（`RadialDamageOrigin`）在网络复制时会丢。以后抄这段记得「位数 = 最大位号 + 1」。
+
 
 ### 44.6 `FGameplayEffectModCallbackData Data` 里有什么
 
@@ -5111,27 +5234,29 @@ struct FGameplayEffectModCallbackData
 
 **所以**：`Data.EffectSpec.GetContext()` 就是"这一次 GE"的 Context。
 
-**为什么很多 GE 都在调却不会串台？** 因为 `Data` 是引擎**为这一次执行现场构造**的（看那个构造函数），
+**为什么很多 GE 都在调却不会串台？** 因为 `Data` 是引擎**为这一次执行现场构造**的（看那个构造函数），  
 每个 `Data` 都牢牢绑着它自己那一个 Spec。
 
 **`SetEffectProperty` 做的事 = 把 `Data` 里 3 个字段，补全成一个好用的 `Props`**：
 
-| `Props` 字段 | 从哪来 | 代码行 |
-|---|---|---|
-| `EffectContextHandle` | `Data.EffectSpec.GetContext()` | `:255` |
-| **`SourceASC`** | **`Context.GetOriginalInstigatorAbilitySystemComponent()`** | `:256` |
-| `SourceAvatarActor` | `SourceASC->AbilityActorInfo->AvatarActor` | `:260` |
-| `SourceController` | `PlayerController`，空则用 `Pawn->GetController()` 兜底 | `:262-270` |
-| `SourceCharacter` | `Cast<ACharacter>(SourceController->GetPawn())` | `:273` |
-| `TargetAvatarActor` | `Data.Target.AbilityActorInfo->AvatarActor` | `:280` |
-| `TargetCharacter` | `Cast<ACharacter>(TargetAvatarActor)` | `:283` |
-| **`TargetASC`** | `Data.Target` **本身** | `:284` |
+| `Props` 字段            | 从哪来                                                         | 代码行        |
+| --------------------- | ----------------------------------------------------------- | ---------- |
+| `EffectContextHandle` | `Data.EffectSpec.GetContext()`                              | `:255`     |
+| **`SourceASC`**       | **`Context.GetOriginalInstigatorAbilitySystemComponent()`** | `:256`     |
+| `SourceAvatarActor`   | `SourceASC->AbilityActorInfo->AvatarActor`                  | `:260`     |
+| `SourceController`    | `PlayerController`，空则用 `Pawn->GetController()` 兜底           | `:262-270` |
+| `SourceCharacter`     | `Cast<ACharacter>(SourceController->GetPawn())`             | `:273`     |
+| `TargetAvatarActor`   | `Data.Target.AbilityActorInfo->AvatarActor`                 | `:280`     |
+| `TargetCharacter`     | `Cast<ACharacter>(TargetAvatarActor)`                       | `:283`     |
+| **`TargetASC`**       | `Data.Target` **本身**                                        | `:284`     |
+|                       |                                                             |            |
 
 **★ 注意 Source / Target 的不对称**：
 
 - **Target 是现成的** —— `PostGameplayEffectExecute` 本来就是 target 的 AttributeSet 在跑，"我是谁"当然知道
-- **Source 要绕一圈** —— 只能从 Context 里翻 `GetOriginalInstigatorAbilitySystemComponent()`
+- **Source 要绕一圈** —— 只能从 Context 里翻 `GetOriginalInstigatorAbilitySystemComponent()`  
   （拿的是**原始发起者**的 ASC，玩家的 ASC 挂在 PlayerState 上，不是 AuraCharacter）
+
 
 ### 44.7 ★ `PostGameplayEffectExecute` 的真实触发条件
 
@@ -5170,21 +5295,21 @@ for (int32 ModIdx = 0; ModIdx < SpecToUse.Modifiers.Num(); ++ModIdx)     // 遍�
 }
 ```
 
-| GE 配置 | 会调吗 | 原因 |
-|---|---|---|
-| Instant + **Modifiers** | ✅ 每个 Modifier 一次 | 有东西要写 |
-| Instant + **ExecCalc 有输出** | ✅ | `AddOutputModifier` 也算 Modifier |
-| Instant + **ExecCalc 无输出** | ❌ | 循环里没东西 |
-| Duration GE **刚被加上** | ❌ | 挂上去 ≠ 执行 Modifier |
-| Duration GE **周期到点** | ✅（若有 Modifier） | `GameplayEffect.cpp:3506` |
-| Duration GE **过期移除** | ❌ | 移除不走 Modifier |
-| **只加 GrantedTags 的 GE** | ❌ | 没有 Modifier |
-| **只播 GameplayCue 的 GE** | ❌ | 没有 Modifier |
-| `PreGameplayEffectExecute` 返回 `false` | ❌ | 这次修改被丢弃 |
-| 目标 ASC 上**没有这个 AttributeSet** | ❌ | 打 log 跳过 |
+| GE 配置                                 | 会调吗              | 原因                              |
+| ------------------------------------- | ---------------- | ------------------------------- |
+| Instant + **Modifiers**               | ✅ 每个 Modifier 一次 | 有东西要写                           |
+| Instant + **ExecCalc 有输出**            | ✅                | `AddOutputModifier` 也算 Modifier |
+| Instant + **ExecCalc 无输出**            | ❌                | 循环里没东西                          |
+| Duration GE **刚被加上**                  | ❌                | 挂上去 ≠ 执行 Modifier               |
+| Duration GE **周期到点**                  | ✅（若有 Modifier）   | `GameplayEffect.cpp:3506`       |
+| Duration GE **过期移除**                  | ❌                | 移除不走 Modifier                   |
+| **只加 GrantedTags 的 GE**               | ❌                | 没有 Modifier                     |
+| **只播 GameplayCue 的 GE**               | ❌                | 没有 Modifier                     |
+| `PreGameplayEffectExecute` 返回 `false` | ❌                | 这次修改被丢弃                         |
+| 目标 ASC 上**没有这个 AttributeSet**         | ❌                | 打 log 跳过                        |
 
-> ⚠️ **重要例子修正**：**冷却 GE 不会调用它！**
-> 冷却 GE（`GE_FireBolt_Cooldown`）是「**Tag 型 GE**」—— 只有一个 `GrantedTags`，**没有任何 Modifier**，
+> ⚠️ **重要例子修正**：**冷却 GE 不会调用它！**  
+> 冷却 GE（`GE_FireBolt_Cooldown`）是「**Tag 型 GE**」—— 只有一个 `GrantedTags`，**没有任何 Modifier**，  
 > 它根本不碰属性。**这就是"Tag 型 GE"和"数值型 GE"的根本区别。**
 
 **还有两条"改属性但不调用它"的路**（`AbilitySystemComponent.h:213-220` 注释明说）：
@@ -5197,25 +5322,26 @@ for (int32 ModIdx = 0; ModIdx < SpecToUse.Modifiers.Num(); ++ModIdx)     // 遍�
 void ApplyModToAttribute(const FGameplayAttribute &Attribute, ...);
 ```
 
-| API | 会调 Post 吗 |
-|---|---|
+| API                                   | 会调 Post 吗       |
+| ------------------------------------- | --------------- |
 | `ApplyGameplayEffectSpecToSelf(Spec)` | ✅（走 Modifier 时） |
-| `ASC->ApplyModToAttribute(...)` | ❌ **明确不会** |
-| `ASC->ApplyModToAttributeUnsafe(...)` | ❌ 不会 |
-| `ASC->SetNumericAttributeBase(...)` | ❌ 不走这条通道 |
+| `ASC->ApplyModToAttribute(...)`       | ❌ **明确不会**      |
+| `ASC->ApplyModToAttributeUnsafe(...)` | ❌ 不会            |
+| `ASC->SetNumericAttributeBase(...)`   | ❌ 不走这条通道        |
+
 
 ### 44.8 ★ `PostAttributeChange` vs `PostGameplayEffectExecute`
 
 **一句话：一个是「属性层」，一个是「GE 层」。**
 
-| | `Pre/PostAttributeChange` | `Pre/PostGameplayEffectExecute` |
-|---|---|---|
-| **层级** | **属性层**（AttributeSet 自己的事） | **GE 层**（GameplayEffect 系统的事） |
-| **谁触发** | **任何**属性赋值 | **只有 GE Modifier** 写属性 |
-| **签名** | `(Attribute, float& NewValue)` / `(Attribute, Old, New)` | `(const FGameplayEffectModCallbackData& Data)` |
-| **知道是谁改的吗** | ❌ **不知道** | ✅ 知道（`Data.EffectSpec` 有完整上下文） |
-| **能改值 / 拒绝吗** | ✅ Pre 能改值，不能拒 | ✅ Pre 能返回 `false` 拒绝 |
-| **典型用途** | 钳制数值、**依赖属性联动** | **伤害落血 / 飘字 / 死亡 / Debuff** |
+|               | `Pre/PostAttributeChange`                                | `Pre/PostGameplayEffectExecute`                |
+| ------------- | -------------------------------------------------------- | ---------------------------------------------- |
+| **层级**        | **属性层**（AttributeSet 自己的事）                               | **GE 层**（GameplayEffect 系统的事）                  |
+| **谁触发**       | **任何**属性赋值                                               | **只有 GE Modifier** 写属性                         |
+| **签名**        | `(Attribute, float& NewValue)` / `(Attribute, Old, New)` | `(const FGameplayEffectModCallbackData& Data)` |
+| **知道是谁改的吗**   | ❌ **不知道**                                                | ✅ 知道（`Data.EffectSpec` 有完整上下文）                 |
+| **能改值 / 拒绝吗** | ✅ Pre 能改值，不能拒                                            | ✅ Pre 能返回 `false` 拒绝                           |
+| **典型用途**      | 钳制数值、**依赖属性联动**                                          | **伤害落血 / 飘字 / 死亡 / Debuff**                    |
 
 #### 源码：属性层的唯一入口
 
@@ -5241,7 +5367,7 @@ void FGameplayAttribute::SetNumericValueChecked(float& NewValue, class UAttribut
     }
 ```
 
-→ `SetHealth(50)` → `SetNumericAttributeBase` → `SetNumericAttribute_Internal`(:342) → `SetNumericValueChecked`
+→ `SetHealth(50)` → `SetNumericAttributeBase` → `SetNumericAttribute_Internal`(:342) → `SetNumericValueChecked`  
 → **`PreAttributeChange` / `PostAttributeChange`** ✅
 
 #### ★ GE 改属性时，**两套都会走**（洋葱式嵌套）
@@ -5267,7 +5393,7 @@ SetHealth(x) → SetNumericAttributeBase → SetNumericValueChecked
 ✗ 没有 Pre/PostGameplayEffectExecute！
 ```
 
-> **结论**：`PostAttributeChange` 覆盖面**更大**（所有属性变化），
+> **结论**：`PostAttributeChange` 覆盖面**更大**（所有属性变化），  
 > `PostGameplayEffectExecute` 覆盖面**更小**（只有 GE Modifier），但**信息更丰富**。
 
 #### 为什么"升级补满血"必须放 `PostAttributeChange`
@@ -5301,19 +5427,19 @@ if (bTopOffHealthOnLevelUp && Attribute == GetMaxHealthAttribute())
                      └─ 此刻 GetMaxHealth() = 新 Max ✅
 ```
 
-> **核心原因：MMC 刷新走的是「属性层」通道，不是「GE 层」。**
+> **核心原因：MMC 刷新走的是「属性层」通道，不是「GE 层」。**  
 > 所以 `PostGameplayEffectExecute` 里抓不到 MMC 的刷新结果 —— **只能在 `PostAttributeChange` 里抓。**
 
 #### 决策表：该放哪个
 
-| 你想做的事 | 放哪 |
-|---|---|
-| 钳制数值（血量不超过上限） | **`PreAttributeChange`**（能改值，任何来源都拦得住） |
-| Max 变了 → Current 跟着调 | `PreAttributeChange`（教程做法）/ `PostAttributeChange` |
-| 处理伤害（落血 / 死亡 / 飘字） | **`PostGameplayEffectExecute`**（需要来源信息） |
+| 你想做的事                    | 放哪                                                       |
+| ------------------------ | -------------------------------------------------------- |
+| 钳制数值（血量不超过上限）            | **`PreAttributeChange`**（能改值，任何来源都拦得住）                   |
+| Max 变了 → Current 跟着调     | `PreAttributeChange`（教程做法）/ `PostAttributeChange`        |
+| 处理伤害（落血 / 死亡 / 飘字）       | **`PostGameplayEffectExecute`**（需要来源信息）                  |
 | 读 ExecCalc 写的 Context 字段 | **`PostGameplayEffectExecute`**（只有这里有 `Data.EffectSpec`） |
-| 升级后补满血（依赖 MMC 刷新） | **`PostAttributeChange`** |
-| 给 UI 推数据 | **`GetGameplayAttributeValueChangeDelegate`**（第三条通道） |
+| 升级后补满血（依赖 MMC 刷新）        | **`PostAttributeChange`**                                |
+| 给 UI 推数据                 | **`GetGameplayAttributeValueChangeDelegate`**（第三条通道）     |
 
 #### 附：`PreAttributeChange` 里的重入
 
@@ -5325,28 +5451,29 @@ if (Attribute == GetMaxHealthAttribute())
 }
 ```
 
-会造成重入（`PreAttributeChange(MaxHealth)` 还没结束时，`Health` 已经被改了），
+会造成重入（`PreAttributeChange(MaxHealth)` 还没结束时，`Health` 已经被改了），  
 **不会无限递归**（`Health` 的 Pre 不碰 `MaxHealth`），教程也这么做 —— 但记住有这回事。
 
 ### 44.9 本章一句话总结
 
 **伤害是两段式的：「写配方」（技能激活）和「算伤害」（火球撞到人）隔着几秒，`ExecCalc` 只在后一段被调用。**
 
-**ExecCalc 有两条出口：数值走 `AddOutputModifier`（改属性），描述数据走 `EffectContext`（带出来）。
+**ExecCalc 有两条出口：数值走 `AddOutputModifier`（改属性），描述数据走 `EffectContext`（带出来）。  
 `SetByCaller` 是「进去」的通道，`EffectContext` 是「出来」的通道 —— 方向相反，别混。**
 
-**`PostGameplayEffectExecute` 不是「GE 执行完就调」，而是「有 Modifier 真的写属性才调」——
+**`PostGameplayEffectExecute` 不是「GE 执行完就调」，而是「有 Modifier 真的写属性才调」——  
 所以冷却 GE（纯 Tag 型）永远走不到它。**
 
-**`PostAttributeChange` 是属性层的门卫（任何写入都过），`PostGameplayEffectExecute` 是 GE 层的门卫（只有 GE 引发，但带完整上下文）。
+**`PostAttributeChange` 是属性层的门卫（任何写入都过），`PostGameplayEffectExecute` 是 GE 层的门卫（只有 GE 引发，但带完整上下文）。  
 GE 改属性时两套按「GE 层 → 属性层 → 写 → 属性层 → GE 层」嵌套执行。**
 
 ---
 
 ## 四十五、GA 数据传输三阶段：Params → Spec → Context
 
-> 本章是「一次伤害」的**数据流总纲**：三个阶段、三个载体、各自归谁。
+> 本章是「一次伤害」的**数据流总纲**：三个阶段、三个载体、各自归谁。  
 > 触发条件、两套回调的细节见第 44 章。
+
 
 ### 45.1 ★ 三阶段总览（本章核心）
 
@@ -5374,13 +5501,14 @@ GE 改属性时两套按「GE 层 → 属性层 → 写 → 属性层 → GE 层
     PostGameplayEffectExecute 读 Context → 落血 / 飘字 / 死亡 / 造 DOT
 ```
 
-| 阶段 | 载体 | 谁产出 | 谁消费 | 时机 | 方向 | 要复制吗 |
-|---|---|---|---|---|---|---|
-| ① | **`FMy_DamageEffectParams`** | GA | `ApplyDamageEffect` | 放技能 → 命中 | **进** ⬇ | ❌ 不需要 |
-| ② | **`FGameplayEffectSpec`** | `MakeOutgoingSpec` | `ExecCalc` / 引擎 | 命中 → GE 执行 | **运输** | 跟着 GE |
-| ③ | **`FMY_AuraGamePlayEffectContext`** | `ExecCalc` | `PostGameplayEffectExecute` / 客户端 | GE 执行中 → 之后 | **出** ⬆ | ✅ **必须** |
+| 阶段 | 载体                                  | 谁产出                | 谁消费                               | 时机          | 方向      | 要复制吗     |
+| -- | ----------------------------------- | ------------------ | --------------------------------- | ----------- | ------- | -------- |
+| ①  | **`FMy_DamageEffectParams`**        | GA                 | `ApplyDamageEffect`               | 放技能 → 命中    | **进** ⬇ | ❌ 不需要    |
+| ②  | **`FGameplayEffectSpec`**           | `MakeOutgoingSpec` | `ExecCalc` / 引擎                   | 命中 → GE 执行  | **运输**  | 跟着 GE    |
+| ③  | **`FMY_AuraGamePlayEffectContext`** | `ExecCalc`         | `PostGameplayEffectExecute` / 客户端 | GE 执行中 → 之后 | **出** ⬆ | ✅ **必须** |
 
 > **一句话记**：**Params 装料 → Spec 运输 → Context 回执。**
+
 
 ### 45.2 阶段一：Params —— GA 侧的"参数清单"
 
@@ -5401,35 +5529,37 @@ struct FMy_DamageEffectParams
 
 **它的 4 个作用**：
 
-| # | 作用 | 说明 |
-|---|---|---|
-| 1 | **参数打包** | 10+ 个参数 → 1 个，调用点可读、加字段不动签名 |
-| 2 | **跨层跨时间传递** | GA 填 → 存投射物 → 命中时消费 |
-| 3 | **蓝图可用** | `USTRUCT(BlueprintType)` + `UPROPERTY` → Make/Break；`UPARAM(ref)` → 蓝图能原地改 |
-| 4 | ★ **把"造 Spec"推迟到命中时** | 见下 |
+| # | 作用                    | 说明                                                                         |
+| - | --------------------- | -------------------------------------------------------------------------- |
+| 1 | **参数打包**              | 10+ 个参数 → 1 个，调用点可读、加字段不动签名                                                |
+| 2 | **跨层跨时间传递**           | GA 填 → 存投射物 → 命中时消费                                                        |
+| 3 | **蓝图可用**              | `USTRUCT(BlueprintType)` + `UPROPERTY` → Make/Break；`UPARAM(ref)` → 蓝图能原地改 |
+| 4 | ★ **把"造 Spec"推迟到命中时** | 见下                                                                         |
 
 #### ★ 第 4 点才是它存在的真正理由
 
-| | **旧做法（存 Spec）** | **新做法（存 Params）** |
-|---|---|---|
-| 造 Spec 的时机 | **生成火球时** | **命中时** |
-| 投射物存什么 | `FGameplayEffectSpecHandle` | `FMy_DamageEffectParams` |
-| 命中时的信息 | ❌ **拿不到**（出发时就定死了） | ✅ 能拿到 |
+|            | **旧做法（存 Spec）**             | **新做法（存 Params）**        |
+| ---------- | --------------------------- | ------------------------ |
+| 造 Spec 的时机 | **生成火球时**                   | **命中时**                  |
+| 投射物存什么     | `FGameplayEffectSpecHandle` | `FMy_DamageEffectParams` |
+| 命中时的信息     | ❌ **拿不到**（出发时就定死了）          | ✅ 能拿到                    |
 
 **哪些参数必须"命中时"才知道**：
 
-| 参数 | 为什么 |
-|---|---|
-| **径向伤害原点** | 爆炸中心 = **命中点** |
-| **击退方向** | = `命中点 − 施法者位置` |
-| **死亡冲量** | 同上 |
+| 参数         | 为什么             |
+| ---------- | --------------- |
+| **径向伤害原点** | 爆炸中心 = **命中点**  |
+| **击退方向**   | = `命中点 − 施法者位置` |
+| **死亡冲量**   | 同上              |
 
 > **所以 `TargetASC` 在 `SpawnProjectile` 里传 `nullptr` 是对的** —— 出发时根本不知道打谁：
+>
 > ```cpp
 > Projectile->DamageEffectParams = MakeDamageEffectParamsFromClassDefaults(nullptr);   // 出发时
 > // ...
 > DamageEffectParams.TargetASC = TargetASC;      // 命中时才填（My_ProjectileActor.cpp）
 > ```
+
 
 ### 45.3 阶段二：Spec —— 载体（`ApplyDamageEffect` 六步）
 
@@ -5473,11 +5603,11 @@ virtual FActiveGameplayEffectHandle ApplyGameplayEffectSpecToSelf(
     const FGameplayEffectSpec& GameplayEffect);          // ← 这个才是要 Spec
 ```
 
-| | `ApplyGameplayEffectToSelf` | `ApplyGameplayEffectSpecToSelf` |
-|---|---|---|
-| 参数 | GE 默认对象 + Level + Context | **已造好的 Spec** |
-| 内部行为 | 它自己**再造一遍** `MakeOutgoingSpec` | 直接用你给的 Spec |
-| 什么时候用 | 你**没有** Spec | **你已经有 Spec** ← ★ 你的情况 |
+|       | `ApplyGameplayEffectToSelf`    | `ApplyGameplayEffectSpecToSelf` |
+| ----- | ------------------------------ | ------------------------------- |
+| 参数    | GE 默认对象 + Level + Context      | **已造好的 Spec**                   |
+| 内部行为  | 它自己**再造一遍** `MakeOutgoingSpec` | 直接用你给的 Spec                     |
+| 什么时候用 | 你**没有** Spec                   | **你已经有 Spec** ← ★ 你的情况          |
 
 > **写错不只是编译不过** —— 就算能编过，也等于**把刚造的 Spec 扔掉重造，SetByCaller 全丢**。
 
@@ -5499,29 +5629,29 @@ PostGameplayEffectExecute 里 if (LocalIncomingDamage > 0.f) → 【不成立】
 ❌ 不扣血、不飘字、不死亡 —— 而且不报错
 ```
 
-> **这就是 `Params` 存在的意义**：它就是为了给这一步供料。
+> **这就是 `Params` 存在的意义**：它就是为了给这一步供料。  
 > **没有 SetByCaller，`Params.BaseDamage` 和 4 个 Debuff 参数全是废数据。**
 
 #### 阶段② 的三条要点
 
-| 要点 | 说明 |
-|---|---|
-| **Spec 不是计算者** | 它只负责**运输**（运 SetByCaller + 运 Context），真正算的是挂在 GE 上的 `ExecCalc` |
-| **float 走 SetByCaller，非 float 走 Context** | `FVector`/`bool`/自定义类型塞不进 `TMap<Tag,float>`，只能进 Context |
-| **这里是"造 Context"的地方** | 而且**输入型**字段（击退/径向）也在这里写进 Context |
+| 要点                                        | 说明                                                             |
+| ----------------------------------------- | -------------------------------------------------------------- |
+| **Spec 不是计算者**                            | 它只负责**运输**（运 SetByCaller + 运 Context），真正算的是挂在 GE 上的 `ExecCalc` |
+| **float 走 SetByCaller，非 float 走 Context** | `FVector`/`bool`/自定义类型塞不进 `TMap<Tag,float>`，只能进 Context        |
+| **这里是"造 Context"的地方**                     | 而且**输入型**字段（击退/径向）也在这里写进 Context                               |
 
 ### 45.4 阶段三：Context —— 结果回传
 
 （机制细节见 **44.5 / 44.7 / 44.8**，这里只放归属）
 
-| | 内容 |
-|---|---|
-| **谁写** | `ExecCalc`（暴击 / 格挡 / Debuff）+ `ApplyDamageEffect`（击退 / 径向 —— 输入型） |
-| **谁读** | `PostGameplayEffectExecute`（落血/飘字/死亡/造 DOT）、客户端（特效） |
-| **为什么要复制** | 服务器算的暴击、Debuff 结果，客户端也要用来显示 |
-| **为什么双向** | 击退方向是"进"（给 ExecCalc 算），暴击是"出"（给 AttributeSet 用） |
+|            | 内容                                                                |
+| ---------- | ----------------------------------------------------------------- |
+| **谁写**     | `ExecCalc`（暴击 / 格挡 / Debuff）+ `ApplyDamageEffect`（击退 / 径向 —— 输入型） |
+| **谁读**     | `PostGameplayEffectExecute`（落血/飘字/死亡/造 DOT）、客户端（特效）               |
+| **为什么要复制** | 服务器算的暴击、Debuff 结果，客户端也要用来显示                                       |
+| **为什么双向**  | 击退方向是"进"（给 ExecCalc 算），暴击是"出"（给 AttributeSet 用）                   |
 
-> **`Params` 只进不出 → 不需要复制、没有 `NetSerialize`。**
+> **`Params` 只进不出 → 不需要复制、没有 `NetSerialize`。**  
 > **`Context` 双向 → 必须 `Duplicate` + 必须 `NetSerialize`。**
 
 ### 45.5 本章一句话总结
@@ -5538,6 +5668,7 @@ PostGameplayEffectExecute 里 if (LocalIncomingDamage > 0.f) → 【不成立】
 
 ## 四十六、ASC 的身份：AbilityActorInfo 与双端初始化
 
+
 ### 46.1 `GetAbilitySystemComponentFromActorInfo()` 的原理
 
 它没有魔法 —— 就是读一个被**注入**进来的字段：
@@ -5553,11 +5684,11 @@ UAbilitySystemComponent* UGameplayAbility::GetAbilitySystemComponentFromActorInf
 
 **三份信息拼起来**：
 
-| # | 信息 | 谁给的 | 什么时候 |
-|---|---|---|---|
-| ① | "在哪个 ASC 上调的" | **隐式的 `this`** | 调 `TryActivateAbility` 那一刻 |
-| ② | "这个 ASC 的宿主/化身是谁" | **`InitAbilityActorInfo(...)`** | 角色初始化时（你写的） |
-| ③ | "这次激活的上下文" | 引擎**注入**给技能实例 | `CallActivateAbility` 内部 |
+| # | 信息                | 谁给的                             | 什么时候                       |
+| - | ----------------- | ------------------------------- | -------------------------- |
+| ① | "在哪个 ASC 上调的"     | **隐式的 `this`**                  | 调 `TryActivateAbility` 那一刻 |
+| ② | "这个 ASC 的宿主/化身是谁" | **`InitAbilityActorInfo(...)`** | 角色初始化时（你写的）                |
+| ③ | "这次激活的上下文"        | 引擎**注入**给技能实例                   | `CallActivateAbility` 内部   |
 
 **注入链（`GameplayAbility.cpp`）**：
 
@@ -5570,7 +5701,7 @@ CallActivateAbility(Handle, ActorInfo, ...)          :828
    └─ ActivateAbility(...)                           :831  ← 你的代码从这里开始
 ```
 
-> **顺序很重要**：`PreActivate`（注入）在 `ActivateAbility`（你的代码）**之前** ——
+> **顺序很重要**：`PreActivate`（注入）在 `ActivateAbility`（你的代码）**之前** ——  
 > 所以你在 `ActivateAbility` 里一调就能拿到值。
 
 **⚠️ 坑：`NonInstanced` 技能拿不到**
@@ -5587,21 +5718,22 @@ void UGameplayAbility::SetCurrentActorInfo(...) const
 }
 ```
 
-| InstancingPolicy | 能用 `GetAbilitySystemComponentFromActorInfo()` 吗 |
-|---|---|
-| `NonInstanced` | ❌ **不能** —— `CurrentActorInfo` 一直是 null，`ensure` 会失败 |
-| `InstancedPerActor` | ✅ 能用 |
-| `InstancedPerExecution` | ✅ 能用 |
+| InstancingPolicy        | 能用 `GetAbilitySystemComponentFromActorInfo()` 吗      |
+| ----------------------- | ---------------------------------------------------- |
+| `NonInstanced`          | ❌ **不能** —— `CurrentActorInfo` 一直是 null，`ensure` 会失败 |
+| `InstancedPerActor`     | ✅ 能用                                                 |
+| `InstancedPerExecution` | ✅ 能用                                                 |
+
 
 ### 46.2 玩家 ASC 的挂载：PlayerState 创建 + Character 缓存 + 接口
 
 **三个角色**：
 
-| 谁 | 有什么 | 语义 |
-|---|---|---|
-| `AMy_AuraPlayerState` | `CreateDefaultSubobject<UMy_AuraAbilitySystemComponent>(...)` | ASC **住在这里** |
-| `AAura_Character` | `UPROPERTY() TObjectPtr<UAbilitySystemComponent> AbilitySystemComponent;` | **只是指针缓存** |
-| `AMyCharacter_Base` | 实现 `IAbilitySystemInterface::GetAbilitySystemComponent()` | 把缓存暴露出去 |
+| 谁                     | 有什么                                                                       | 语义           |
+| --------------------- | ------------------------------------------------------------------------- | ------------ |
+| `AMy_AuraPlayerState` | `CreateDefaultSubobject<UMy_AuraAbilitySystemComponent>(...)`             | ASC **住在这里** |
+| `AAura_Character`     | `UPROPERTY() TObjectPtr<UAbilitySystemComponent> AbilitySystemComponent;` | **只是指针缓存**   |
+| `AMyCharacter_Base`   | 实现 `IAbilitySystemInterface::GetAbilitySystemComponent()`                 | 把缓存暴露出去      |
 
 **链路**：
 
@@ -5628,8 +5760,9 @@ UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(OtherActor)
 // 内部：Cast<IAbilitySystemInterface>(Actor)->GetAbilitySystemComponent()
 ```
 
-> **火球不需要知道打中的是玩家还是敌人、ASC 挂在谁身上** —— 只要对方实现了接口就能拿到。
+> **火球不需要知道打中的是玩家还是敌人、ASC 挂在谁身上** —— 只要对方实现了接口就能拿到。  
 > 这就是"接口 = 通用契约"（同第 27 章的思路）。
+
 
 ### 46.3 为什么两端各初始化一次
 
@@ -5682,12 +5815,12 @@ void APlayerController::ClientRestart_Implementation(APawn* NewPawn)
 // :868 AcknowledgePossession → :877 ServerAcknowledgePossession（RPC 回服务器）
 ```
 
-| | 服务器 | 客户端 |
-|---|---|---|
-| 触发链 | `Possess` → `OnPossess` → **`Pawn->PossessedBy`** | `ClientRestart`(RPC) → `SetPawn` → `AcknowledgePossession` |
-| 会调 `PossessedBy` | ✅ | ❌ |
-| PlayerState 就绪 | ✅ | ❌ **还没**（靠复制） |
-| 用什么钩子 | `PossessedBy` | **`OnRep_PlayerState`** |
+|                  | 服务器                                               | 客户端                                                        |
+| ---------------- | ------------------------------------------------- | ---------------------------------------------------------- |
+| 触发链              | `Possess` → `OnPossess` → **`Pawn->PossessedBy`** | `ClientRestart`(RPC) → `SetPawn` → `AcknowledgePossession` |
+| 会调 `PossessedBy` | ✅                                                 | ❌                                                          |
+| PlayerState 就绪   | ✅                                                 | ❌ **还没**（靠复制）                                              |
+| 用什么钩子            | `PossessedBy`                                     | **`OnRep_PlayerState`**                                    |
 
 #### 为什么客户端必须等 `OnRep_PlayerState`
 
@@ -5714,8 +5847,9 @@ AMy_AuraPlayerState* AuraPlayerState = GetPlayerState<AMy_AuraPlayerState>();
 check(AuraPlayerState);        // ⚠️ null 就直接崩
 ```
 
-> **服务器不需要 `OnRep_PlayerState`**（PlayerState 是本地创建的，不走复制 → 不触发）。
+> **服务器不需要 `OnRep_PlayerState`**（PlayerState 是本地创建的，不走复制 → 不触发）。  
 > **两个函数互补，不是重复。**
+
 
 ### 46.4 Owner vs Avatar（及敌人为什么不同）
 
@@ -5726,18 +5860,18 @@ AuraPlayerState->GetAbilitySystemComponent()->InitAbilityActorInfo(AuraPlayerSta
 //                                                                  ↑ OwnerActor    ↑ AvatarActor
 ```
 
-| 角色 | 是谁 | 为什么 |
-|---|---|---|
-| **OwnerActor** | `AMy_AuraPlayerState` | ASC 挂载处，**GAS 数据在这** —— PlayerState 重生/切关卡不销毁，数据才保得住 |
-| **AvatarActor** | `AAura_Character` | 场景里代表玩家，位置/Socket/动画都靠它 |
+| 角色              | 是谁                    | 为什么                                                  |
+| --------------- | --------------------- | ---------------------------------------------------- |
+| **OwnerActor**  | `AMy_AuraPlayerState` | ASC 挂载处，**GAS 数据在这** —— PlayerState 重生/切关卡不销毁，数据才保得住 |
+| **AvatarActor** | `AAura_Character`     | 场景里代表玩家，位置/Socket/动画都靠它                              |
 
-| 函数 | 返回 |
-|---|---|
-| `GetAbilitySystemComponentFromActorInfo()` | PlayerState 上的 ASC |
-| `GetAvatarActorFromActorInfo()` | **Aura_Character** |
-| `GetOwningActorFromActorInfo()` | **AuraPlayerState** |
+| 函数                                         | 返回                  |
+| ------------------------------------------ | ------------------- |
+| `GetAbilitySystemComponentFromActorInfo()` | PlayerState 上的 ASC  |
+| `GetAvatarActorFromActorInfo()`            | **Aura_Character**  |
+| `GetOwningActorFromActorInfo()`            | **AuraPlayerState** |
 
-> **这解释了 `SetEffectProperty` 里的"不对称"**（44.6）：
+> **这解释了 `SetEffectProperty` 里的"不对称"**（44.6）：  
 > 玩家的 Owner ≠ Avatar，所以 `SourceASC` 要从 Context 里翻 `GetOriginalInstigatorAbilitySystemComponent()`。
 
 **敌人**：
@@ -5747,11 +5881,11 @@ AuraPlayerState->GetAbilitySystemComponent()->InitAbilityActorInfo(AuraPlayerSta
 AbilitySystemComponent->InitAbilityActorInfo(this, this);   // Owner == Avatar == 自己
 ```
 
-| | 玩家 | 敌人 |
-|---|---|---|
-| ASC 创建在哪 | **PlayerState 构造函数** | **Character 构造函数** |
-| `InitAbilityActorInfo` | `(PlayerState, Character)` | `(this, this)` |
-| Character 的 ASC 成员 | **拷贝来的指针** | **就是组件本身** |
+|                        | 玩家                         | 敌人                 |
+| ---------------------- | -------------------------- | ------------------ |
+| ASC 创建在哪               | **PlayerState 构造函数**       | **Character 构造函数** |
+| `InitAbilityActorInfo` | `(PlayerState, Character)` | `(this, this)`     |
+| Character 的 ASC 成员     | **拷贝来的指针**                 | **就是组件本身**         |
 
 > **同一套接口、同一套调用方式，底层挂载方式完全不同** —— 这正是 `IAbilitySystemInterface` 的价值。
 
@@ -5761,7 +5895,7 @@ AbilitySystemComponent->InitAbilityActorInfo(this, this);   // Owner == Avatar =
 
 **`GetAbilitySystemComponentFromActorInfo()` 只是读第 ③ 步那个字段 —— 它的语义是「当前这次激活挂在哪个 ASC 上」，不是静态的"技能拥有者"。**
 
-**玩家的 ASC 住在 PlayerState，Character 只是缓存指针并用 `IAbilitySystemInterface` 暴露出去；
+**玩家的 ASC 住在 PlayerState，Character 只是缓存指针并用 `IAbilitySystemInterface` 暴露出去；  
 初始化必须分两端：服务器靠 `PossessedBy`（客户端根本不调它），客户端靠 `OnRep_PlayerState`（因为 `Pawn->PlayerState` 是复制属性，早调会 `check` 崩）。**
 
 ---
@@ -5790,8 +5924,9 @@ AbilitySystemComponent->InitAbilityActorInfo(this, this);   // Owner == Avatar =
                 → 飘字 / 死亡判定 / HitReact 全部自动复用 ✅
 ```
 
-**关键设计**：Debuff 的 Modifier **指向 `IncomingDamage`** —— 于是 DOT 的伤害走的是**和即时伤害完全同一条管道**，
+**关键设计**：Debuff 的 Modifier **指向 `IncomingDamage`** —— 于是 DOT 的伤害走的是**和即时伤害完全同一条管道**，  
 飘字、死亡、受击动画一行都不用重写。
+
 
 ### 47.2 `Debuff()` 六步（`My_AuraAttributeSet.cpp`）
 
@@ -5834,6 +5969,7 @@ void UMy_AuraAttributeSet::Debuff(const FMy_EffectProperties& Props)
 }
 ```
 
+
 ### 47.3 `InheritableOwnedTagsContainer` **就是**编辑器的 "Granted Tags"
 
 ```cpp
@@ -5847,11 +5983,11 @@ FInheritedTagContainer InheritableOwnedTagsContainer;
 
 **容易混的三个容器**（就挨在一起）：
 
-| C++ 变量名 | 编辑器显示名 | 注释原文 | 含义 |
-|---|---|---|---|
-| `InheritableGameplayEffectTags` | GameplayEffectAssetTag | *"tags the GE **has** and **DOES NOT** give to the actor"* | GE **自己**有 |
-| **`InheritableOwnedTagsContainer`** | **GrantedTags** ★ | *"applied **to the actor** I am applied to"* | **给目标** |
-| `InheritableBlockedAbilityTagsContainer` | GrantedBlockedAbilityTags | — | 给目标加"封锁技能"标签 |
+| C++ 变量名                                  | 编辑器显示名                    | 注释原文                                                       | 含义           |
+| ---------------------------------------- | ------------------------- | ---------------------------------------------------------- | ------------ |
+| `InheritableGameplayEffectTags`          | GameplayEffectAssetTag    | *"tags the GE **has** and **DOES NOT** give to the actor"* | GE **自己**有   |
+| **`InheritableOwnedTagsContainer`**      | **GrantedTags** ★         | *"applied **to the actor** I am applied to"*               | **给目标**      |
+| `InheritableBlockedAbilityTagsContainer` | GrantedBlockedAbilityTags | —                                                          | 给目标加"封锁技能"标签 |
 
 **验证**（`GameplayEffect.cpp:1233-1257`）：
 
@@ -5868,11 +6004,12 @@ void FGameplayEffectSpec::GetAllAssetTags(OUT FGameplayTagContainer& Container) 
 }
 ```
 
-> **你其实早就在用它** —— 冷却异步任务里的 `Spec.GetAllGrantedTags(GrantedTags)` 读的就是这个容器，
+> **你其实早就在用它** —— 冷却异步任务里的 `Spec.GetAllGrantedTags(GrantedTags)` 读的就是这个容器，  
 > 而 `GE_FireBolt_Cooldown` 那一栏是在**编辑器**里配的。
 >
-> **"编辑器配" 和 "C++ AddTag" 是同一个字段的两个入口** —— 区别只在于
+> **"编辑器配" 和 "C++ AddTag" 是同一个字段的两个入口** —— 区别只在于  
 > **运行时用 `NewObject` 造的 GE 没有编辑器界面，只能代码填**。
+
 
 ### 47.4 `GetTransientPackage()` 是什么
 
@@ -5888,21 +6025,22 @@ GObjTransientPkg = NewObject<UPackage>(nullptr, TEXT("/Engine/Transient"), RF_Tr
 GObjTransientPkg->AddToRoot();
 ```
 
-| 点 | 含义 |
-|---|---|
-| 名字 = `/Engine/Transient` | 引擎启动时创建的特殊包 |
-| `RF_Transient` | ★ **瞬态 → 永远不会被保存到磁盘（不进 .pak）** |
-| `AddToRoot()` | 常驻内存 |
+| 点                        | 含义                             |
+| ------------------------ | ------------------------------ |
+| 名字 = `/Engine/Transient` | 引擎启动时创建的特殊包                    |
+| `RF_Transient`           | ★ **瞬态 → 永远不会被保存到磁盘（不进 .pak）** |
+| `AddToRoot()`            | 常驻内存                           |
 
 **为什么必须用它**：UObject 有严格的树状结构，每个对象都要挂在某个 Outer 下。选不同的 Outer：
 
-| Outer | 结果 |
-|---|---|
+| Outer                     | 结果                                       |
+| ------------------------- | ---------------------------------------- |
 | ✅ `GetTransientPackage()` | 不属于任何资产 → **不会被打包、不出现在 Content Browser** |
-| ⚠️ `this` | 生命周期绑在身上，而且会被序列化进关卡/存档 |
-| ❌ 蓝图资产所在的包 | **会被当成那个资产的一部分 → 污染资产** |
+| ⚠️ `this`                 | 生命周期绑在身上，而且会被序列化进关卡/存档                   |
+| ❌ 蓝图资产所在的包                | **会被当成那个资产的一部分 → 污染资产**                  |
 
 > **类比**：Transient Package = **草稿纸**（写完就扔）；蓝图资产的包 = **正式书页**（会被出版社印进去）。
+
 
 ### 47.5 `Effect->DurationMagnitude = DebuffDuration;` 为什么编译不过
 
@@ -5914,12 +6052,12 @@ FGameplayEffectModifierMagnitude DurationMagnitude;    // ★ 不是 float
 
 **为什么设计成这么复杂** —— 它要支持 4 种取值模式（`:237-258` 的 4 个构造函数）：
 
-| 模式 | 类型 | 含义 |
-|---|---|---|
-| ScalableFloat | `FScalableFloat` | 常数 / 按等级查曲线 |
-| AttributeBased | `FAttributeBasedFloat` | 从属性推导 |
-| CustomCalculationClass | `FCustomCalculationBasedFloat` | 自定义 MMC |
-| **SetByCaller** | `FSetByCallerFloat` | **从 Spec 的 SetByCaller 表读** |
+| 模式                     | 类型                             | 含义                          |
+| ---------------------- | ------------------------------ | --------------------------- |
+| ScalableFloat          | `FScalableFloat`               | 常数 / 按等级查曲线                 |
+| AttributeBased         | `FAttributeBasedFloat`         | 从属性推导                       |
+| CustomCalculationClass | `FCustomCalculationBasedFloat` | 自定义 MMC                     |
+| **SetByCaller**        | `FSetByCallerFloat`            | **从 Spec 的 SetByCaller 表读** |
 
 **为什么不能隐式转**：
 
@@ -5928,7 +6066,7 @@ FScalableFloat(float);                          // ScalableFloat.h:23（非 expl
 FGameplayEffectModifierMagnitude(const FScalableFloat&);   // GameplayEffect.h:243
 ```
 
-→ `float → FScalableFloat → FGameplayEffectModifierMagnitude` 需要**两次用户定义转换**，
+→ `float → FScalableFloat → FGameplayEffectModifierMagnitude` 需要**两次用户定义转换**，  
 而 **C++ 标准规定一次隐式转换序列里最多只能有【一次】用户定义转换** → 编译错误。
 
 **修法**（显式做掉第一次）：
@@ -5939,13 +6077,14 @@ Effect->DurationMagnitude = FScalableFloat(DebuffDuration);
 
 **★ 回到 `Period` 的硬限制**：
 
-| 字段 | 类型 | 支持 SetByCaller？ |
-|---|---|---|
-| `DurationMagnitude` | `FGameplayEffectModifierMagnitude` | ✅ 支持（`GameplayEffect.cpp:3186` 有专门分支） |
-| `Modifiers[].ModifierMagnitude` | `FGameplayEffectModifierMagnitude` | ✅ 支持 |
-| **`Period`** | **`FScalableFloat`**（`GameplayEffect.h:1974`） | ❌ **不支持**（只有常数/曲线） |
+| 字段                              | 类型                                            | 支持 SetByCaller？                       |
+| ------------------------------- | --------------------------------------------- | ------------------------------------- |
+| `DurationMagnitude`             | `FGameplayEffectModifierMagnitude`            | ✅ 支持（`GameplayEffect.cpp:3186` 有专门分支） |
+| `Modifiers[].ModifierMagnitude` | `FGameplayEffectModifierMagnitude`            | ✅ 支持                                  |
+| **`Period`**                    | **`FScalableFloat`**（`GameplayEffect.h:1974`） | ❌ **不支持**（只有常数/曲线）                    |
 
 → **`DebuffFrequency` 必须写进 `Period`，传不进去** → **这就是"必须动态造 GE"的硬性原因**。
+
 
 ### 47.6 ★ 动态 GE 的三个坑（本项目实际踩过）
 
@@ -5974,7 +6113,7 @@ if (AppliedEffectSpec.Def->bExecutePeriodicEffectOnApplication)
 Effect->bExecutePeriodicEffectOnApplication = false;    // 等第一个 Period 过去才开始掉血
 ```
 
-> **这是设计选择不是 bug**：`true` = "命中立刻烫一下"（很多 ARPG 的灼烧就这德行）；
+> **这是设计选择不是 bug**：`true` = "命中立刻烫一下"（很多 ARPG 的灼烧就这德行）；  
 > `false` = "延迟发作"（中毒/腐蚀类）。**教程没设这一行**，所以它也是"立刻烫一下"。
 
 #### 坑 2：`StackingType` / `StackLimitCount` 在动态 GE 上**不生效**
@@ -5999,7 +6138,7 @@ FActiveGameplayEffect* FActiveGameplayEffectsContainer::FindStackableActiveGamep
 }
 ```
 
-**而 `Debuff()` 每次 `NewObject<UGameplayEffect>` 都造一个全新对象** → `Def` 指针永远不同
+**而 `Debuff()` 每次 `NewObject<UGameplayEffect>` 都造一个全新对象** → `Def` 指针永远不同  
 → **堆叠匹配永远失败** → 连打两枪会有**两个独立的灼烧**。
 
 #### 坑 3：`new FGameplayEffectSpec` 会泄漏
@@ -6019,7 +6158,7 @@ Props.TargetASC->ApplyGameplayEffectSpecToSelf(Spec);
 
 `FGameplayEffectSpec` **不是 UObject**（不受 GC 管理）→ `new` 了不 `delete` 就是纯泄漏。
 
-> **教程写 `new` 是为了拿到 Spec 去往 Context 里塞 `SetDamageType`** ——
+> **教程写 `new` 是为了拿到 Spec 去往 Context 里塞 `SetDamageType`** ——  
 > 而那个 `SetDamageType` 目前**全项目没人读**（见 48 章），所以这笔代码纯属成本。
 
 ### 47.7 一句话总结
@@ -6028,12 +6167,13 @@ Props.TargetASC->ApplyGameplayEffectSpecToSelf(Spec);
 
 **必须动态造 GE 的硬性原因**：`Period` 是 `FScalableFloat`（不支持 SetByCaller），而 `DebuffFrequency` 必须写进它。
 
-**四个必填项**：`DurationPolicy = HasDuration`、`Period`、`DurationMagnitude`、`InheritableOwnedTagsContainer`（= Granted Tags）。
+**四个必填项**：`DurationPolicy = HasDuration`、`Period`、`DurationMagnitude`、`InheritableOwnedTagsContainer`（= Granted Tags）。  
 **一个建议项**：`bExecutePeriodicEffectOnApplication = false`（否则命中瞬间多飘一个数字）。
 
 ---
 
 ## 四十八、GAS 语义澄清：Source/Target、IsDead 守卫、类型系统
+
 
 ### 48.1 ★ `ApplyGameplayEffectSpecToSelf` 的 Source / Target 是谁
 
@@ -6052,10 +6192,10 @@ FGameplayEffectContextHandle UAbilitySystemComponent::MakeEffectContext() const
 }
 ```
 
-| | 由谁决定 | 怎么决定 |
-|---|---|---|
-| **Target** | `ApplyGameplayEffectSpecToSelf` 的调用者 | `this` = 你在哪个 ASC 上调 |
-| **Source** | **Context** | `MakeEffectContext()` 用**调用它的那个 ASC** 的 Owner/Avatar |
+|            | 由谁决定                                 | 怎么决定                                                 |
+| ---------- | ------------------------------------ | ---------------------------------------------------- |
+| **Target** | `ApplyGameplayEffectSpecToSelf` 的调用者 | `this` = 你在哪个 ASC 上调                                 |
+| **Source** | **Context**                          | `MakeEffectContext()` 用**调用它的那个 ASC** 的 Owner/Avatar |
 
 **所以正确写法是"两个不同的 ASC 各管一头"**：
 
@@ -6064,12 +6204,13 @@ Props.SourceASC->MakeEffectContext()               // → Source = 攻击者
 Props.TargetASC->ApplyGameplayEffectSpecToSelf(Spec)   // → Target = 受害者
 ```
 
-**⚠️ 两个都用 `TargetASC` 的话**：Context 的 Instigator 变成受害者 →
-ExecCalc 里 `DEFINE_ATTRIBUTE_CAPTUREDEF(..., CriticalHitChance, Source, ...)` 会去抓**被打的人的暴击率**
+**⚠️ 两个都用 `TargetASC` 的话**：Context 的 Instigator 变成受害者 →  
+ExecCalc 里 `DEFINE_ATTRIBUTE_CAPTUREDEF(..., CriticalHitChance, Source, ...)` 会去抓**被打的人的暴击率**  
 → **不报错，只是数值全错**。
 
-**另**：`ApplyGameplayEffectSpecToTarget(Spec, TargetASC)` 和 `TargetASC->ToSelf(Spec)` **完全等价**
+**另**：`ApplyGameplayEffectSpecToTarget(Spec, TargetASC)` 和 `TargetASC->ToSelf(Spec)` **完全等价**  
 （`AbilitySystemComponent.cpp:724` 就是一行转发）。
+
 
 ### 48.2 ★ 教程的 `IsDead` 守卫（我一开始读漏了）
 
@@ -6110,12 +6251,12 @@ Die() + SendXPEvent() → IncomingXP += XPReward → 【一直升级】
 
 **一行挡住四个副作用**：
 
-| 副作用 | 有守卫后 |
-|---|---|
-| 反复加 XP → 一直升级 | ✅ 停 |
-| 反复 `Die()` | ✅ 停 |
-| 一直飘伤害数字 | ✅ 停 |
-| 属性反复变 → 无意义网络复制 | ✅ 停 |
+| 副作用             | 有守卫后 |
+| --------------- | ---- |
+| 反复加 XP → 一直升级   | ✅ 停  |
+| 反复 `Die()`      | ✅ 停  |
+| 一直飘伤害数字         | ✅ 停  |
+| 属性反复变 → 无意义网络复制 | ✅ 停  |
 
 **本项目实现**（比教程多一个判空，更稳）：
 
@@ -6128,18 +6269,19 @@ if (Props.TargetCharacter &&
 }
 ```
 
-> **教训**：读教程代码时，"守卫/早退"这类**一行就返回**的代码最容易看漏 ——
+> **教训**：读教程代码时，"守卫/早退"这类**一行就返回**的代码最容易看漏 ——  
 > 而它们往往正是解决问题的关键。**上下文要整段读，别只读出错的那一段。**
+
 
 ### 48.3 `static_cast` vs `Cast<>`
 
-| | **`static_cast<T*>(Ptr)`** | **`Cast<T>(Ptr)`** |
-|---|---|---|
-| 是什么 | **C++ 关键字** | **UE 模板函数** |
-| 能用在什么上 | 任何类型 | **只能 `UObject`** |
-| 运行时检查 | ❌ **无** | ✅ 有（反射 `IsA`） |
-| 类型不符 | 返回**看似有效实则错误**的指针 → UB | 返回 **`nullptr`** |
-| 开销 | 0 | 一次反射查找 |
+|        | **`static_cast<T*>(Ptr)`** | **`Cast<T>(Ptr)`** |
+| ------ | -------------------------- | ------------------ |
+| 是什么    | **C++ 关键字**                | **UE 模板函数**        |
+| 能用在什么上 | 任何类型                       | **只能 `UObject`**   |
+| 运行时检查  | ❌ **无**                    | ✅ 有（反射 `IsA`）      |
+| 类型不符   | 返回**看似有效实则错误**的指针 → UB     | 返回 **`nullptr`**   |
+| 开销     | 0                          | 一次反射查找             |
 
 **为什么这里的 Context 只能用 `static_cast`**：
 
@@ -6161,8 +6303,9 @@ if (Raw && Raw->GetScriptStruct() == FMY_AuraGamePlayEffectContext::StaticStruct
 }
 ```
 
-> 教程和本项目都没加（因为 `MyAbilitySystemGlobals::AllocGameplayEffectContext()` 保证类型一定对）——
+> 教程和本项目都没加（因为 `MyAbilitySystemGlobals::AllocGameplayEffectContext()` 保证类型一定对）——  
 > **知道有这条路就行**。
+
 
 ### 48.4 `EffectContext` 的 Get/Set 为什么收口到 Library
 
@@ -6182,39 +6325,40 @@ static_cast<FMY_AuraGamePlayEffectContext*>(Handle.Get())->DebuffDamage = 5.f;  
 UMy_AuraAbilitySystemLibrary::SetDebuffDamage(Handle, 5.f);                       // 58 字符 ✅ 更短
 ```
 
-**而且引擎自己就是这么设计的**：`FGameplayEffectContext` 基类的字段也是 `protected`（`GameplayEffectTypes.h:389-400`），
+**而且引擎自己就是这么设计的**：`FGameplayEffectContext` 基类的字段也是 `protected`（`GameplayEffectTypes.h:389-400`），  
 并提供 `GetInstigator()` 访问器，`Handle` 上还包了 `AddInstigator()` 转发（`:518`）。
 
 **Library 的真正价值（3 条）**：
 
-| # | 价值 | 说明 |
-|---|---|---|
-| 1 | **判空收口** | `Handle.Get()` 可能是 null，忘了判就崩；Library 里判一次，所有调用点安全 |
-| 2 | **cast 只写一次** | 换 Context 类型只改一个文件，不用满项目找 `static_cast<长类型名>` |
-| 3 | **蓝图可用** | ★ **蓝图无法 `static_cast` C++ 子类** —— 这条是硬限制 |
+| # | 价值            | 说明                                                 |
+| - | ------------- | -------------------------------------------------- |
+| 1 | **判空收口**      | `Handle.Get()` 可能是 null，忘了判就崩；Library 里判一次，所有调用点安全 |
+| 2 | **cast 只写一次** | 换 Context 类型只改一个文件，不用满项目找 `static_cast<长类型名>`      |
+| 3 | **蓝图可用**      | ★ **蓝图无法 `static_cast` C++ 子类** —— 这条是硬限制          |
 
 **结论**：直接访问**不会更省事**，只是把成本从"Library 写一次"挪到"每个调用点各写一次"。
+
 
 ### 48.5 "收口"是什么意思
 
 > **把散落在多处的"同一件事"，集中到一个地方做。**
 
-| | 散口 | 收口 |
-|---|---|---|
-| 生活类比 | 公司 30 人每人兜里一把大门钥匙，换密码要挨个通知 | 门口设收发室，只改一个地方 |
+|       | 散口                                                                 | 收口                                                           |
+| ----- | ------------------------------------------------------------------ | ------------------------------------------------------------ |
+| 生活类比  | 公司 30 人每人兜里一把大门钥匙，换密码要挨个通知                                         | 门口设收发室，只改一个地方                                                |
 | 本项目例子 | 每个文件各自 `static_cast<FMY_AuraGamePlayEffectContext*>(Handle.Get())` | `UMy_AuraAbilitySystemLibrary::SetDebuffDamage(Handle, 5.f)` |
-| 成本 | **每次调用**都要付（cast + 判空） | **一次性**（写 10 个小函数） |
-| 风险 | "有的地方改了、有的地方忘了" | 无 |
+| 成本    | **每次调用**都要付（cast + 判空）                                             | **一次性**（写 10 个小函数）                                           |
+| 风险    | "有的地方改了、有的地方忘了"                                                    | 无                                                            |
 
 **你项目里已经有很多"收口"**：
 
-| 已存在的东西 | 收口了什么 |
-|---|---|
-| `IAbilitySystemInterface` | "从任意 Actor 拿 ASC" → 火球不用知道打中的是玩家还是敌人 |
-| `SetEffectProperty(Data, Props)` | "从 Data 推导 Source/Target 完整信息" |
-| `ApplyDamageEffect(Params)` | "用 Params 造 Spec 并应用" |
-| `BindAbilityAction(..., InputTag)` | "把按键和 Tag 绑在委托上" |
-| Library 里那 10 个 Get/Set | "怎么从 Handle 拿到我的 Context" |
+| 已存在的东西                             | 收口了什么                                |
+| ---------------------------------- | ------------------------------------ |
+| `IAbilitySystemInterface`          | "从任意 Actor 拿 ASC" → 火球不用知道打中的是玩家还是敌人 |
+| `SetEffectProperty(Data, Props)`   | "从 Data 推导 Source/Target 完整信息"       |
+| `ApplyDamageEffect(Params)`        | "用 Params 造 Spec 并应用"                |
+| `BindAbilityAction(..., InputTag)` | "把按键和 Tag 绑在委托上"                     |
+| Library 里那 10 个 Get/Set            | "怎么从 Handle 拿到我的 Context"            |
 
 ### 48.6 一句话总结
 
@@ -6230,13 +6374,14 @@ UMy_AuraAbilitySystemLibrary::SetDebuffDamage(Handle, 5.f);                     
 
 > 本章回答两个问题：**什么时候需要自定义 Niagara 组件**；**委托该用哪种绑定方式**。
 
+
 ### 49.1 ★ 三类特效：谁负责"结束"决定一切
 
-| 类型 | 谁负责开始 | **谁负责结束** | 项目里的例子 | 要自定义组件吗 |
-|---|---|---|---|---|
-| **① 一次性** | 触发点代码 | **Niagara 自己**（Duration 到了就停） | 命中特效 `My_ProjectileActor.cpp:94`、点击提示 `AuraPlayerController.cpp:189`、FireBlast Cue、升级特效 | ❌ 直接 `SpawnSystemAtLocation` / `Activate(true)` |
-| **② Actor 生命期型** | 触发点代码 | **Actor 自己**（销毁时一起走） | （拖尾类，项目里目前没有） | ❌ 挂上就行 |
-| **③ 状态型** | 状态出现 | ★ **必须有人盯着状态** | **Burn / Stun Debuff**、**被动技能特效** | ✅ **必须自定义组件** |
+| 类型               | 谁负责开始 | **谁负责结束**                     | 项目里的例子                                                                                  | 要自定义组件吗                                         |
+| ---------------- | ----- | ----------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **① 一次性**        | 触发点代码 | **Niagara 自己**（Duration 到了就停） | 命中特效 `My_ProjectileActor.cpp:94`、点击提示 `AuraPlayerController.cpp:189`、FireBlast Cue、升级特效 | ❌ 直接 `SpawnSystemAtLocation` / `Activate(true)` |
+| **② Actor 生命期型** | 触发点代码 | **Actor 自己**（销毁时一起走）          | （拖尾类，项目里目前没有）                                                                           | ❌ 挂上就行                                          |
+| **③ 状态型**        | 状态出现  | ★ **必须有人盯着状态**                | **Burn / Stun Debuff**、**被动技能特效**                                                       | ✅ **必须自定义组件**                                   |
 
 **铁证**：项目里**只有两个**自定义 Niagara 组件，而**两个都是状态型**：
 
@@ -6245,48 +6390,50 @@ UMy_AuraAbilitySystemLibrary::SetDebuffDamage(Handle, 5.f);                     
 
 **它们结构几乎一样（这不是巧合）**：
 
-| | `UDebuffNiagaraComponent` | `UPassiveNiagaraComponent` |
-|---|---|---|
-| 构造 | `bAutoActivate = false;` | 同 |
+|                  | `UDebuffNiagaraComponent`                  | `UPassiveNiagaraComponent`              |
+| ---------------- | ------------------------------------------ | --------------------------------------- |
+| 构造               | `bAutoActivate = false;`                   | 同                                       |
 | `BeginPlay` 注册监听 | `RegisterGameplayTagEvent(DebuffTag, ...)` | `ActivatePassiveEffect.AddUObject(...)` |
-| ASC 没就绪的兜底 | `GetOnASCRegisteredDelegate()` | 同 |
-| 状态变 → 亮/灭 | `DebuffTagChanged` | `OnPassiveActivate` |
-| 额外判断 | `IsDead`（死了别亮） | `ActivateIfEquipped`（没装备别亮） |
+| ASC 没就绪的兜底       | `GetOnASCRegisteredDelegate()`             | 同                                       |
+| 状态变 → 亮/灭        | `DebuffTagChanged`                         | `OnPassiveActivate`                     |
+| 额外判断             | `IsDead`（死了别亮）                             | `ActivateIfEquipped`（没装备别亮）             |
 
 > **判断标准只有一条**：**这个特效有没有一个需要被关掉的「状态」？**
+
 
 ### 49.2 状态型难在哪：**开始容易，结束难**
 
 Debuff 有 **5 条结束路径**：
 
-| # | 怎么结束 | 手动版要写 | 组件版 |
-|---|---|---|---|
-| 1 | Duration 到期 | `Deactivate()` | 自动（Tag 计数 1→0） |
-| 2 | 被驱散 | `Deactivate()` | 自动 |
-| 3 | 被免疫 | 压根没 Activate | 自动（Tag 一直 0） |
-| 4 | **主人死亡** | `Deactivate()` | ⚠️ **Tag 可能没变** → 需额外处理（见 49.4） |
-| 5 | ASC 销毁 | — | 组件跟角色一起销毁 |
+| # | 怎么结束        | 手动版要写          | 组件版                             |
+| - | ----------- | -------------- | ------------------------------- |
+| 1 | Duration 到期 | `Deactivate()` | 自动（Tag 计数 1→0）                  |
+| 2 | 被驱散         | `Deactivate()` | 自动                              |
+| 3 | 被免疫         | 压根没 Activate   | 自动（Tag 一直 0）                    |
+| 4 | **主人死亡**    | `Deactivate()` | ⚠️ **Tag 可能没变** → 需额外处理（见 49.4） |
+| 5 | ASC 销毁      | —              | 组件跟角色一起销毁                       |
 
 **手动版漏一个就是"残影"bug**；组件版只盯一个 Tag，**一个监听点覆盖大部分路径**。
 
 **另一个本质差别：网络**
 
-| | 一次性特效 | 状态型特效 |
-|---|---|---|
-| 谁播 | 服务器用 `NetMulticast` RPC 广播<br>（如 `MulticastPlayImpactEffects`） | **每个端各自响应自己收到的 Tag** |
-| 为什么 | "碰撞"只发生在服务器 | ★ **不需要额外 RPC** —— Tag 复制本身就是广播 |
-| 数据通道 | RPC | **`GrantedTags`（会复制）** |
+|      | 一次性特效                                                            | 状态型特效                           |
+| ---- | ---------------------------------------------------------------- | ------------------------------- |
+| 谁播   | 服务器用 `NetMulticast` RPC 广播<br />（如 `MulticastPlayImpactEffects`） | **每个端各自响应自己收到的 Tag**            |
+| 为什么  | "碰撞"只发生在服务器                                                      | ★ **不需要额外 RPC** —— Tag 复制本身就是广播 |
+| 数据通道 | RPC                                                              | **`GrantedTags`（会复制）**          |
 
-> ⚠️ **关键**：`IncomingDamage` 是 Meta Attribute，**只在服务器变** →
+> ⚠️ **关键**：`IncomingDamage` 是 Meta Attribute，**只在服务器变** →  
 > 靠它驱动特效的话客户端永远看不到；而 **Tag 是复制的** → 客户端自动同步。
+
 
 ### 49.3 ★ `AddLambda` vs `AddWeakLambda`
 
-| | **`AddLambda(L)`** | **`AddWeakLambda(O, L)`** |
-|---|---|---|
-| 多存什么 | 只存 lambda | lambda + **`TWeakObjectPtr<O>`** |
-| 对象死了 | ❌ **照样执行** → 野指针 | ✅ **静默跳过** |
-| 能 `RemoveAll(O)` | ❌ 没绑对象 | ✅ |
+|                  | **`AddLambda(L)`** | **`AddWeakLambda(O, L)`**        |
+| ---------------- | ------------------ | -------------------------------- |
+| 多存什么             | 只存 lambda          | lambda + **`TWeakObjectPtr<O>`** |
+| 对象死了             | ❌ **照样执行** → 野指针   | ✅ **静默跳过**                       |
+| 能 `RemoveAll(O)` | ❌ 没绑对象             | ✅                                |
 
 **源码证据**（`DelegateInstancesImpl.h:846-855`）：
 
@@ -6307,14 +6454,15 @@ bool ExecuteIfSafe(ParamTypes... Params) const final
 }
 ```
 
-**为什么这里必须用**：组件订阅的是**角色的委托**，角色很可能比组件活得久；
-而 lambda 里 `[this]` 捕获的 `this` **不被 GC 追踪**（不是 UPROPERTY）→
+**为什么这里必须用**：组件订阅的是**角色的委托**，角色很可能比组件活得久；  
+而 lambda 里 `[this]` 捕获的 `this` **不被 GC 追踪**（不是 UPROPERTY）→  
 组件销毁后委托仍持有它 → 角色下次广播时执行 → 解引用已销毁的 `this`。
 
 > **判断口诀**：**"这个委托会不会比我活得久？"** 会 → **必须 `AddWeakLambda`**。
 >
-> ⚠️ **教程自己两处不一致**：`PassiveNiagaraComponent.cpp:27` 用 `AddLambda`（不安全），
+> ⚠️ **教程自己两处不一致**：`PassiveNiagaraComponent.cpp:27` 用 `AddLambda`（不安全），  
 > `DebuffNiagaraComponent.cpp:27` 用 `AddWeakLambda`（安全）→ **照后者写**。
+
 
 ### 49.4 ★ 死亡处理的两条路径（本项目实际实现）
 
@@ -6331,10 +6479,10 @@ CombatInterface->GetOnDeath().AddDynamic(this, &UMy_DebuffNiagaraComponent::OnOw
 void OnOwnerDeath(AActor*) { Deactivate(); }
 ```
 
-| | **路径 A** | **路径 B** |
-|---|---|---|
-| 触发时机 | **Tag 变化**时（加/减） | **死亡那一刻** |
-| 防的是 | 「死后**才**发生 Tag 变化」（延迟 GE 加 Tag / GE 到期移除） | ★ 「**死亡时 Tag 根本没变**」 |
+|      | **路径 A**                                  | **路径 B**             |
+| ---- | ----------------------------------------- | -------------------- |
+| 触发时机 | **Tag 变化**时（加/减）                          | **死亡那一刻**            |
+| 防的是  | 「死后**才**发生 Tag 变化」（延迟 GE 加 Tag / GE 到期移除） | ★ 「**死亡时 Tag 根本没变**」 |
 
 **路径 A 单独不够**：
 
@@ -6349,15 +6497,15 @@ void OnOwnerDeath(AActor*) { Deactivate(); }
 
 **★ 本项目写法比教程更好**：
 
-| | 教程 | 本项目 |
-|---|---|---|
-| 路径 B | `MulticastHandleDeath` 里**硬编码** `BurnDebuffComponent->Deactivate(); StunDebuffComponent->Deactivate();` | 角色只 `OnDeath.Broadcast(this)`，**组件自己订阅自己关** |
-| 加第 3 个 Debuff 要改哪 | ❌ **必须改角色** | ✅ **完全不用改** |
-| 角色需要知道有哪些组件吗 | ✅ 需要 | ❌ 不需要 |
+|                   | 教程                                                                                                      | 本项目                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 路径 B              | `MulticastHandleDeath` 里**硬编码** `BurnDebuffComponent->Deactivate(); StunDebuffComponent->Deactivate();` | 角色只 `OnDeath.Broadcast(this)`，**组件自己订阅自己关** |
+| 加第 3 个 Debuff 要改哪 | ❌ **必须改角色**                                                                                             | ✅ **完全不用改**                                 |
+| 角色需要知道有哪些组件吗      | ✅ 需要                                                                                                    | ❌ 不需要                                       |
 
 ### 49.5 "ASC 就绪"委托：为什么需要、为什么必须过接口
 
-**为什么需要**：组件的 `BeginPlay` 可能**早于 ASC 初始化**（玩家的 ASC 要等 `OnRep_PlayerState`）
+**为什么需要**：组件的 `BeginPlay` 可能**早于 ASC 初始化**（玩家的 ASC 要等 `OnRep_PlayerState`）  
 → 不能假设 ASC 一定在，也不能每帧轮询 → 用委托"你好了告诉我一声"。
 
 ```cpp
@@ -6371,24 +6519,25 @@ else if (CombatInterface)
 }
 ```
 
-**为什么过接口而不是 `Cast<AAuraCharacterBase>`**：组件是挂在**任何战斗单位**上的通用零件 →
+**为什么过接口而不是 `Cast<AAuraCharacterBase>`**：组件是挂在**任何战斗单位**上的通用零件 →  
 `Cast<具体类>` 会把它绑死；`Cast<ICombatInterface>` 只要求"你是个战斗单位"。
 
 > ⚠️ **两个必须成对的东西（本项目都踩过）**：
-> 1. **接口必须返回引用**（`FMy_ASCRegisteredSignature&`）——
+>
+> 1. **接口必须返回引用**（`FMy_ASCRegisteredSignature&`）——  
 >    返回**值**的话 `AddWeakLambda` 加到的是**临时副本**上，广播时什么都不触发（**静默失效**）
-> 2. **必须有 `Broadcast`** —— 教程在玩家/敌人的 `InitAbilityActorInfo` 各广播一次；
+> 2. **必须有 `Broadcast`** —— 教程在玩家/敌人的 `InitAbilityActorInfo` 各广播一次；  
 >    漏了同样**静默失效**（不报错、不崩，只是监听永远不生效）
 
 ### 49.6 一句话总结
 
-**判断"要不要自定义 Niagara 组件"只看一条：这个特效有没有一个需要被关掉的「状态」。**
+**判断"要不要自定义 Niagara 组件"只看一条：这个特效有没有一个需要被关掉的「状态」。**  
 **状态型（Debuff / 被动）→ 必须自定义组件；一次性（命中 / 爆炸 / 升级）→ 直接播。**
 
-**状态型难在"结束"**：Debuff 有 5 条结束路径 → 手动关必漏；
+**状态型难在"结束"**：Debuff 有 5 条结束路径 → 手动关必漏；  
 组件只盯一个 Tag → **一个监听点覆盖大部分路径**，而且搭 Tag 复制的便车，**零网络代码**。
 
-**订阅长寿命委托必须用 `AddWeakLambda`**（lambda 里 `[this]` 不被 GC 追踪），
+**订阅长寿命委托必须用 `AddWeakLambda`**（lambda 里 `[this]` 不被 GC 追踪），  
 **且"死亡"要两条路径都做**（Tag 变化 + 死亡委托）—— 因为死亡时 Tag 可能没变。
 
 ---
@@ -6411,10 +6560,11 @@ class AURA_API IMy_CombatInterface                // ← I 类：逻辑层的"�
 };
 ```
 
-| | **U 类** | **I 类** |
-|---|---|---|
-| 有什么 | `StaticClass()`、`UClassType`（由 `GENERATED_BODY()` 生成） | 虚函数、`Execute_Xxx` 静态函数 |
-| 干什么 | 承载 `UClass`，被**反射查询** | 声明虚函数，被 **`Cast` / `Execute_`** 用 |
+|     | **U 类**                                               | **I 类**                           |
+| --- | ----------------------------------------------------- | --------------------------------- |
+| 有什么 | `StaticClass()`、`UClassType`（由 `GENERATED_BODY()` 生成） | 虚函数、`Execute_Xxx` 静态函数            |
+| 干什么 | 承载 `UClass`，被**反射查询**                                 | 声明虚函数，被 **`Cast` / `Execute_`** 用 |
+
 
 ### 50.2 ★ 用在哪（本项目踩过的 C2039 报错）
 
@@ -6438,13 +6588,13 @@ FORCEINLINE bool UObject::Implements() const
 
 **`StaticClass()` 只有 UCLASS / UINTERFACE 类才有** —— I 类只是普通 C++ 类，没有它。
 
-| 用法 | 写哪个 | 内部机制 |
-|---|---|---|
-| `Obj->Implements<**U**My_CombatInterface>()` | ★ **U 类** | `T::StaticClass()` |
-| `Class->ImplementsInterface(**U**My_CombatInterface::StaticClass())` | ★ **U 类** | 同上 |
-| `Cast<**I**My_CombatInterface>(Obj)` | **I 类** | `InterfaceType::UClassType`（I 类生成的 typedef） |
-| `**I**My_CombatInterface::Execute_IsDead(Obj)` | **I 类** | 反射执行函数定义在 I 类上 |
-| `Cast<**I**...>(Obj)->SomeFunc()` | **I 类** | 调 C++ 虚函数 |
+| 用法                                                                   | 写哪个       | 内部机制                                        |
+| -------------------------------------------------------------------- | --------- | ------------------------------------------- |
+| `Obj->Implements<**U**My_CombatInterface>()`                         | ★ **U 类** | `T::StaticClass()`                          |
+| `Class->ImplementsInterface(**U**My_CombatInterface::StaticClass())` | ★ **U 类** | 同上                                          |
+| `Cast<**I**My_CombatInterface>(Obj)`                                 | **I 类**   | `InterfaceType::UClassType`（I 类生成的 typedef） |
+| `**I**My_CombatInterface::Execute_IsDead(Obj)`                       | **I 类**   | 反射执行函数定义在 I 类上                              |
+| `Cast<**I**...>(Obj)->SomeFunc()`                                    | **I 类**   | 调 C++ 虚函数                                   |
 
 > **口诀**：**「查类型用 U，调用 / 转换用 I」**
 
@@ -6455,17 +6605,18 @@ Get-ChildItem -Path Source -Recurse -File -Include *.cpp,*.h |
   Select-String -Pattern 'Implements<I\w+'
 ```
 
+
 ### 50.3 ★ 委托选型：原生 vs DYNAMIC（由"谁来处理"决定）
 
 本项目正好有两个委托，**声明方式刻意相反**：
 
-| | **`FMy_ASCRegisteredSignature`** | **`FMy_DeathSignature`** |
-|---|---|---|
-| 声明 | `DECLARE_MULTICAST_DELEGATE_OneParam`<br>★ **原生** | `DECLARE_**DYNAMIC**_MULTICAST_DELEGATE_OneParam`<br>★ **动态** |
-| 绑定方式 | `AddWeakLambda` / `AddUObject` | **`AddDynamic`**（要求回调是 `UFUNCTION()`） |
-| **谁处理** | **纯 C++**（`UMy_DebuffNiagaraComponent`） | ★ **蓝图**（`BlueprintImplementableEvent`） |
-| 内部存什么 | C++ 函数指针 / lambda | **函数名字符串**（走反射） |
-| 性能 | 快 | 慢（`ProcessEvent`） |
+|         | **`FMy_ASCRegisteredSignature`**                    | **`FMy_DeathSignature`**                                        |
+| ------- | --------------------------------------------------- | --------------------------------------------------------------- |
+| 声明      | `DECLARE_MULTICAST_DELEGATE_OneParam`<br />★ **原生** | `DECLARE_**DYNAMIC**_MULTICAST_DELEGATE_OneParam`<br />★ **动态** |
+| 绑定方式    | `AddWeakLambda` / `AddUObject`                      | **`AddDynamic`**（要求回调是 `UFUNCTION()`）                           |
+| **谁处理** | **纯 C++**（`UMy_DebuffNiagaraComponent`）             | ★ **蓝图**（`BlueprintImplementableEvent`）                         |
+| 内部存什么   | C++ 函数指针 / lambda                                   | **函数名字符串**（走反射）                                                 |
+| 性能      | 快                                                   | 慢（`ProcessEvent`）                                               |
 
 **教程的 `OnDeathDelegate` 就是给蓝图用的**（`AuraBeamSpell.h:30-33`）：
 
@@ -6478,25 +6629,26 @@ void PrimaryTargetDied(AActor* DeadActor);      // ← C++ 只声明，实现在
 
 > **处理者在 C++ → 用原生委托；处理者在蓝图 → 必须用 DYNAMIC。**
 
-**为什么闪电链需要"死亡通知"**：闪电链依次电击 N 个目标 ——
-主目标死了要**结束技能**，附加目标死了要**跳过**；
+**为什么闪电链需要"死亡通知"**：闪电链依次电击 N 个目标 ——  
+主目标死了要**结束技能**，附加目标死了要**跳过**；  
 没有委托就只能每帧轮询所有目标（丑 + 抓不准时机）。
 
-> **顺带**：教程用 `IsAlreadyBound` 防重复绑定（因为 `TraceFirstTarget` 会被多次调用）——
+> **顺带**：教程用 `IsAlreadyBound` 防重复绑定（因为 `TraceFirstTarget` 会被多次调用）——  
 > 这和笔记 31.4 那条「`AddLambda` 重复绑定坑」是同一个问题。
+
 
 ### 50.4 GameplayCue 是什么（一句话 + 要点）
 
-**GAS 的「表现层投递系统」** —— 逻辑层只发一个 `GameplayCue.XXX` Tag，
+**GAS 的「表现层投递系统」** —— 逻辑层只发一个 `GameplayCue.XXX` Tag，  
 引擎按 Tag 在 `GameplayCueNotifyPaths` 扫出来的映射表里找到 Notify 蓝图，并在**所有客户端**播放。
 
-| 要点 | 说明 |
-|---|---|
-| **两种 Notify** | `UGameplayCueNotify_Static`（UObject，一次性）/ `AGameplayCueNotify_Actor`（AActor，可持续）<br>内置子类：`Burst`（粒子+音效）、`HitImpact` |
-| **四个事件** | `OnActive` / `WhileActive`（每帧）/ `Executed` / `Removed` |
-| **两种入口** | GE 资产的 `GameplayCues` 数组（最常用）/ 代码调 `ExecuteGameplayCue`（本项目 `AuraFireBall.cpp:41`） |
-| **自带网络复制** | `InvokeGameplayCueExecuted` 走 NetMulticast —— 解决笔记第 10 章那条"服务器放特效客户端看不见" |
-| ⚠️ **最易踩的坑** | Notify 蓝图里的 `GameplayCueTag` **必须和触发时用的 Tag 一致**，否则**静默不执行、不报错** |
+| 要点            | 说明                                                                                                                    |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **两种 Notify** | `UGameplayCueNotify_Static`（UObject，一次性）/ `AGameplayCueNotify_Actor`（AActor，可持续）<br />内置子类：`Burst`（粒子+音效）、`HitImpact` |
+| **四个事件**      | `OnActive` / `WhileActive`（每帧）/ `Executed` / `Removed`                                                                |
+| **两种入口**      | GE 资产的 `GameplayCues` 数组（最常用）/ 代码调 `ExecuteGameplayCue`（本项目 `AuraFireBall.cpp:41`）                                    |
+| **自带网络复制**    | `InvokeGameplayCueExecuted` 走 NetMulticast —— 解决笔记第 10 章那条"服务器放特效客户端看不见"                                              |
+| ⚠️ **最易踩的坑**  | Notify 蓝图里的 `GameplayCueTag` **必须和触发时用的 Tag 一致**，否则**静默不执行、不报错**                                                      |
 
 **本项目的配置**：
 
@@ -6508,15 +6660,15 @@ void PrimaryTargetDied(AActor* DeadActor);      // ← C++ 只声明，实现在
 
 **和自定义组件的分工**：
 
-| | GameplayCue | 自定义 Niagara 组件 |
-|---|---|---|
-| 适合 | **一次性表现**（爆炸 / 命中 / 音效） | **需要"自治"的持续状态**（Debuff / 被动） |
-| 持续型能用吗 | ✅ 能（`AddGameplayCue` + `Actor` 型 Notify） | ✅ 能 |
-| 缺点 | 持续型仍要 `Add` / `Remove` **成对调用**（有漏掉 Remove 的风险） | 换特效要改组件的资产引用 |
+|        | GameplayCue                                     | 自定义 Niagara 组件               |
+| ------ | ----------------------------------------------- | ---------------------------- |
+| 适合     | **一次性表现**（爆炸 / 命中 / 音效）                         | **需要"自治"的持续状态**（Debuff / 被动） |
+| 持续型能用吗 | ✅ 能（`AddGameplayCue` + `Actor` 型 Notify）        | ✅ 能                          |
+| 缺点     | 持续型仍要 `Add` / `Remove` **成对调用**（有漏掉 Remove 的风险） | 换特效要改组件的资产引用                 |
 
 ### 50.5 附：一次 BOM 脚本事故（教训）
 
-我写"全项目 BOM 审计"脚本时，条件写成了「**无 BOM 就补**」，
+我写"全项目 BOM 审计"脚本时，条件写成了「**无 BOM 就补**」，  
 而不是「**含非 ASCII 且无 BOM 才补**」→ **一次性改了 183 个文件**（含大量教程参考文件）。
 
 **已全部还原**（剥掉那 3 个字节，脚本是幂等的）。
@@ -6524,24 +6676,24 @@ void PrimaryTargetDied(AActor* DeadActor);      // ← C++ 只声明，实现在
 **教训**：
 
 - **批处理脚本的"影响范围"必须先打印出来再执行**（先列名单 → 确认 → 再改），不要一边判定一边写
-- 本项目 BOM 的正确判据是：**`非 ASCII` 且 `无 BOM`** ——
+- 本项目 BOM 的正确判据是：**`非 ASCII` 且 `无 BOM`** ——  
   纯 ASCII 的文件加不加 BOM 都行，**但别去动它们**（会污染 git diff，把用户自己的改动淹掉）
 
 ### 50.6 一句话总结
 
-**UE 接口有两个类：`Implements<>` / `ImplementsInterface()` 用 U 类（要 `StaticClass()`），
+**UE 接口有两个类：`Implements<>` / `ImplementsInterface()` 用 U 类（要 `StaticClass()`），  
 `Cast<>` / `Execute_Xxx` 用 I 类。口诀：查类型用 U，调用 / 转换用 I。**
 
 **委托选型由"谁来处理"决定：处理者在 C++ → 原生委托；处理者在蓝图 → DYNAMIC（`AddDynamic` + `UFUNCTION`）。**
 
-**GameplayCue 是"用 Tag 投递表现"的通用机制**（自带网络复制），适合一次性表现；
+**GameplayCue 是"用 Tag 投递表现"的通用机制**（自带网络复制），适合一次性表现；  
 需要"自治"的持续状态（Debuff / 被动）用自定义组件更省心。
 
 ---
 
 ## 五十一、灼烧期间不播 HitReact：Activation Blocked Tags 机制
 
-> 起因：敌人被点燃（Burn）后，DOT 每 tick 掉一次血，**每 tick 都被判定为「挨打」**，
+> 起因：敌人被点燃（Burn）后，DOT 每 tick 掉一次血，**每 tick 都被判定为「挨打」**，  
 > 于是受击动画被反复触发 —— 敌人在地上抽搐个不停、路也走不了。
 >
 > 解决办法：在 `My_GA_HitReact` 的 **`Activation Blocked Tags`** 里加上 `My_Debuff.Burn`。
@@ -6574,7 +6726,7 @@ DOT 每 0.5s tick → 改 IncomingDamage
 
 **被烧 5 秒 = 喊 10 遍受击。**
 
-> ★ 注意代码顺序：**先喊 HitReact（185 行），后挂 DOT（194 行）** ——
+> ★ 注意代码顺序：**先喊 HitReact（185 行），后挂 DOT（194 行）** ——  
 > 这个顺序决定了「直击那一下仍然会播」，见 51.5。
 
 ### 51.2 关键认知：`TryActivateAbilitiesByTag` 不是「硬启动」
@@ -6612,8 +6764,9 @@ if (ActivationBlockedTags.Num() || ActivationRequiredTags.Num())
 
 > **语义**：「只要我自己身上有这些 Tag，我这个技能就不许激活。」
 >
-> `My_GA_HitReact` 的 `Ability Tags` = `My_EffectGranted.HitReact`（`TryActivateAbilitiesByTag` 靠它找到技能），
+> `My_GA_HitReact` 的 `Ability Tags` = `My_EffectGranted.HitReact`（`TryActivateAbilitiesByTag` 靠它找到技能），  
 > 加进 `Activation Blocked Tags` 的是 `My_Debuff.Burn`。
+
 
 ### 51.4 `My_Debuff.Burn` 怎么跑到敌人身上的 —— Tag 生命周期 = DOT 生命周期
 
@@ -6632,13 +6785,13 @@ if (ActivationBlockedTags.Num() || ActivationRequiredTags.Num())
    Owner->UpdateTagMap(..., -1);
 ```
 
-配套证据：`FGameplayEffectSpec::GetAllGrantedTags`（`GameplayEffect.cpp:1233-1240`）
+配套证据：`FGameplayEffectSpec::GetAllGrantedTags`（`GameplayEffect.cpp:1233-1240`）  
 = `DynamicGrantedTags` + `Def->InheritableOwnedTagsContainer.CombinedTags`。
 
 ★ **Tag 的存在时间恰好等于 `DebuffDuration`** —— 灼烧期间不抽、灼烧一结束立刻恢复，正是想要的效果。
 
-> 这也解释了为什么**用 Tag 而不是加代码判断**很划算：
-> 「灼烧中」这个状态**本来就已经有现成的 Tag 在表达**了（GE 的 Granted Tags），
+> 这也解释了为什么**用 Tag 而不是加代码判断**很划算：  
+> 「灼烧中」这个状态**本来就已经有现成的 Tag 在表达**了（GE 的 Granted Tags），  
 > 直接复用它就行，零代码。
 
 ### 51.5 完整时序：为什么「直击那一下」仍然会播
@@ -6663,39 +6816,42 @@ if (ActivationBlockedTags.Num() || ActivationRequiredTags.Num())
        → 之后任何伤害 → HitReact 又能播了 ✅
 ```
 
+
 ### 51.6 ★ 六组 Tag 栏位对照表（最容易配错的地方）
 
 名字很像，但**方向和对象完全不同**：
 
-| 栏位 | 引擎检查处 | 语义 | 一句话 |
-|---|---|---|---|
-| **Ability Tags** | — | 这个技能**叫什么名字** | `TryActivateAbilitiesByTag` 靠它找到技能 |
-| **Activation Blocked Tags** | `GameplayAbility.cpp:222` | **我自己有这些 Tag → 我就不能激活** | 「我中毒了就别让我抽」✅ 本次用的 |
-| **Activation Required Tags** | `GameplayAbility.cpp:227` | 我自己**必须全有**才能激活 | 「只有狂暴状态才能放」 |
-| **Block Abilities with Tag** | `GameplayAbility.cpp:209` → `AreAbilityTagsBlocked(AbilityTags)` | **我激活期间**，让**别的**带这些 Tag 的技能无法激活 | 「我放大招时别人别插队」 |
-| **Cancel Abilities with Tag** | 激活时 | **我激活时把别人取消掉** | 「我一放技能就打断你读条」 |
-| **Source / Target Blocked Tags** | `GameplayAbility.cpp:237 / 253` | 检查**施法方 / 目标方**（另一个人）的 Tag | 用于「对别人」的场景 |
+| 栏位                               | 引擎检查处                                                            | 语义                               | 一句话                                |
+| -------------------------------- | ---------------------------------------------------------------- | -------------------------------- | ---------------------------------- |
+| **Ability Tags**                 | —                                                                | 这个技能**叫什么名字**                    | `TryActivateAbilitiesByTag` 靠它找到技能 |
+| **Activation Blocked Tags**      | `GameplayAbility.cpp:222`                                        | **我自己有这些 Tag → 我就不能激活**          | 「我中毒了就别让我抽」✅ 本次用的                  |
+| **Activation Required Tags**     | `GameplayAbility.cpp:227`                                        | 我自己**必须全有**才能激活                  | 「只有狂暴状态才能放」                        |
+| **Block Abilities with Tag**     | `GameplayAbility.cpp:209` → `AreAbilityTagsBlocked(AbilityTags)` | **我激活期间**，让**别的**带这些 Tag 的技能无法激活 | 「我放大招时别人别插队」                       |
+| **Cancel Abilities with Tag**    | 激活时                                                              | **我激活时把别人取消掉**                   | 「我一放技能就打断你读条」                      |
+| **Source / Target Blocked Tags** | `GameplayAbility.cpp:237 / 253`                                  | 检查**施法方 / 目标方**（另一个人）的 Tag       | 用于「对别人」的场景                         |
 
 > **记忆法**：
+>
 > - **Activation** 开头 → 管**自己能不能放**
 > - **Block / Cancel** 开头 → 管**别人**（我激活时影响别人）
 > - **Source / Target** 开头 → 管**对面那个人**
 
 ### 51.7 ⚠️ 这个方案的副作用：一刀切
 
-| 场景 | 会不会播受击 |
-|---|---|
-| 火球直击（挂 DOT 之前） | ✅ 播 |
-| 灼烧 DOT tick | ❌ 不播（**这正是目的**） |
-| **灼烧期间被第二发火球直击** | ❌ **也不播**（副作用） |
-| **灼烧期间被近战砍** | ❌ **也不播**（副作用） |
-| 灼烧结束后被打 | ✅ 恢复正常 |
+| 场景               | 会不会播受击          |
+| ---------------- | --------------- |
+| 火球直击（挂 DOT 之前）   | ✅ 播             |
+| 灼烧 DOT tick      | ❌ 不播（**这正是目的**） |
+| **灼烧期间被第二发火球直击** | ❌ **也不播**（副作用）  |
+| **灼烧期间被近战砍**     | ❌ **也不播**（副作用）  |
+| 灼烧结束后被打          | ✅ 恢复正常          |
 
 **它挡的是「身上有 Burn tag 时的所有 HitReact 激活」，而不是「DOT 这一次伤害」。**
 
+
 ### 51.8 【待定 · 以后再决定】方案 B：在代码里区分「这次伤害是不是 DOT tick」
 
-**触发条件**：如果哪天觉得「**灼烧期间新挨的直击也应该抽**」，那 `Activation Blocked Tags` 就不够精确了，
+**触发条件**：如果哪天觉得「**灼烧期间新挨的直击也应该抽**」，那 `Activation Blocked Tags` 就不够精确了，  
 就要换成方案 B。
 
 **做法**：给 Context 加一个「这次是 DOT 伤害」的标记，触发 HitReact 前判一下：
@@ -6724,20 +6880,21 @@ UMy_AuraAbilitySystemLibrary::SetIsDOTDamage(Context, true);   // ★ 关键
 **涉及改动（备忘清单）**：
 
 1. `FMY_AuraGamePlayEffectContext` 加 `bool bIsDOTDamage` + Get/Set（`My_AuraAbilityTypes.h`）
-2. `NetSerialize` 加一位 —— **当前最大位号已经是 14**（DeathImpulse），新位号 15 →
+2. `NetSerialize` 加一位 —— **当前最大位号已经是 14**（DeathImpulse），新位号 15 →  
    `SerializeBits(&RepBits, 16)`；⚠️ 加了字段忘了改位数 = **新字段静默丢失**（不报错，只是客户端收不到）
 3. `My_AuraAbilitySystemLibrary` 加 `Get/SetIsDOTDamage`
 4. `HandleIncomingDamage` 里加上面那个判断
 
 **取舍**：
 
-| 方案 | 优点 | 缺点 |
-|---|---|---|
-| **A. `Activation Blocked Tags`（当前）** | **零代码**，纯配置；Tag 生命周期自动跟随 GE | 一刀切：灼烧期间**所有**受击都不播 |
-| **B. Context 标记 + 代码判断** | 精确：只有 DOT tick 不播 | 要动结构体 + `NetSerialize` + Library 四五个文件 |
-| A + B 一起 | 最稳（双保险） | — |
+| 方案                                   | 优点                          | 缺点                                     |
+| ------------------------------------ | --------------------------- | -------------------------------------- |
+| **A. `Activation Blocked Tags`（当前）** | **零代码**，纯配置；Tag 生命周期自动跟随 GE | 一刀切：灼烧期间**所有**受击都不播                    |
+| **B. Context 标记 + 代码判断**             | 精确：只有 DOT tick 不播           | 要动结构体 + `NetSerialize` + Library 四五个文件 |
+| A + B 一起                             | 最稳（双保险）                     | —                                      |
 
 **结论：先按 A 用着。等真觉得「灼烧期间被打却不抽」别扭了，再上 B。**
+
 
 ### 51.9 附：同一个根因的另一处 —— DOT 打死人没有死亡冲量【待定】
 
@@ -6768,38 +6925,38 @@ UMy_AuraAbilitySystemLibrary::SetDeathImpulse(
     UMy_AuraAbilitySystemLibrary::GetDeathImpulse(Props.EffectContextHandle));
 ```
 
-⚠️ **不能**顺手把 `bIsSuccessfulDebuff` 也复制过去 ——
-那会让 DOT **每次 tick 都再挂一个新 DOT**（`HandleIncomingDamage` 末尾会再调 `Debuff()`），无限套娃。
+⚠️ **不能**顺手把 `bIsSuccessfulDebuff` 也复制过去 ——  
+那会让 DOT **每次 tick 都再挂一个新 DOT**（`HandleIncomingDamage` 末尾会再调 `Debuff()`），无限套娃。  
 现在因为新 Context 该标志默认 `false`，天然不会递归。
 
-> **共同根因**：`Debuff()` 新造的 Context 是个「白板」。
-> 凡是 DOT 打死人/触发受击时需要的信息，**都得手动从旧 Context 搬过去** ——
-> 这跟第 45 章「Params → Spec → Context 三段接力」是同一个道理：
+> **共同根因**：`Debuff()` 新造的 Context 是个「白板」。  
+> 凡是 DOT 打死人/触发受击时需要的信息，**都得手动从旧 Context 搬过去** ——  
+> 这跟第 45 章「Params → Spec → Context 三段接力」是同一个道理：  
 > **Context 不会自动继承任何东西。**
 
 ### 51.10 一句话总结
 
-**`Activation Blocked Tags` 的语义是「我自己身上有这些 Tag，我就不许激活」——
+**`Activation Blocked Tags` 的语义是「我自己身上有这些 Tag，我就不许激活」——  
 它查的是 `GetOwnedGameplayTags()`（自己 ASC）而不是对面。**
 
-**而 `My_Debuff.Burn` 是 DOT GE 的 `Granted Tags`，
-由引擎在 GE 应用 / 移除时自动 `UpdateTagMap(+1 / -1)`（`GameplayEffect.cpp:3384 / 3684`）挂到敌人 ASC 上 ——
+**而 `My_Debuff.Burn` 是 DOT GE 的 `Granted Tags`，  
+由引擎在 GE 应用 / 移除时自动 `UpdateTagMap(+1 / -1)`（`GameplayEffect.cpp:3384 / 3684`）挂到敌人 ASC 上 ——  
 所以这个 Tag 的存在时间恰好等于灼烧持续时间。**
 
-**`TryActivateAbilitiesByTag` 走完整 `CanActivateAbility` 检查（`GameplayAbility.cpp:356 → 222`），
-所以 DOT 每 tick 想喊受击时，一看到身上的 Burn 就直接判失败 → 不播。
+**`TryActivateAbilitiesByTag` 走完整 `CanActivateAbility` 检查（`GameplayAbility.cpp:356 → 222`），  
+所以 DOT 每 tick 想喊受击时，一看到身上的 Burn 就直接判失败 → 不播。  
 直击那一下仍然会播，因为代码顺序是「先喊 HitReact、后挂 DOT」。**
 
-**副作用是一刀切：灼烧期间所有受击都不播。
-若要「灼烧期间新挨的直击仍然要抽」，需改用方案 B（给 Context 打 DOT 标记 + 代码判断），
+**副作用是一刀切：灼烧期间所有受击都不播。  
+若要「灼烧期间新挨的直击仍然要抽」，需改用方案 B（给 Context 打 DOT 标记 + 代码判断），  
 见 51.8 的备忘清单。**
 
 ---
 
 ## 五十二、三条链路总览：Debuff / DeathImpulse / Knockback
 
-> 这一章把「伤害附带的三件事」串成一张总图：
-> **Debuff（持续伤害）**、**DeathImpulse（死亡击飞）**、**Knockback（受击位移）**。
+> 这一章把「伤害附带的三件事」串成一张总图：  
+> **Debuff（持续伤害）**、**DeathImpulse（死亡击飞）**、**Knockback（受击位移）**。  
 > 三条链路走的是**同一根骨架**，区别只在「**在哪判定**」和「**结果放哪**」。
 
 ### 52.1 共同骨架：四段式
@@ -6819,6 +6976,7 @@ UMy_AuraAbilitySystemLibrary::SetDeathImpulse(
 ```
 
 **记住一句话：能力给值 → 中间某处判定 → AttributeSet 执行。**
+
 
 ### 52.2 总览图
 
@@ -6874,33 +7032,36 @@ UMy_AuraAbilitySystemLibrary::SetDeathImpulse(
         AddImpulse                 → 又回到 HandleIncomingDamage（循环）
 ```
 
+
 ### 52.3 ★ 三条链路对照表（最重要的一张表）
 
-| | **Debuff** | **DeathImpulse** | **Knockback** |
-|---|---|---|---|
-| 原始参数 | `DebuffChance` / `Damage` / `Frequency` / `Duration` | `DeathImpulseMagnitude` | `KnockbackChance` / `Magnitude` |
-| 参数存放 | BP → `Params` | BP → `Params` | BP → `Params` |
-| **在哪判定** | **ExecCalc**（`My_DetermineDebuff`） | **不判定**（死了就飞） | **上游**：近战 `MakeDamageEffectParams…`／投射物 `OnSphereOverlap` |
-| **为什么在那判定** | 需要**目标抗性**（只有 ExecCalc 抓得到）；且 Chance 已进 Spec | — | Chance **没进 GE**，下游读不到（见 52.7） |
-| **结果放哪** | Context：`bIsSuccessfulDebuff` + `DamageType` + 3 个 float | `Params.DeathImpulse` → Context | `Params.Knockback` → Context |
-| 结果类型 | bool + Tag + float | `FVector` | `FVector` |
-| **谁消费** | `My_AuraAttributeSet::Debuff()` | `HandleIncomingDamage` 的 `bFatal` 分支 | `HandleIncomingDamage` 的 `!bFatal` 分支 |
-| 最终表现 | 每秒掉血（DOT GE） | `Mesh` / `Weapon` 的 `AddImpulse` | `LaunchCharacter` |
-| 触发时机 | 可能触发（几率） | **必触发**（只要致死） | 可能触发（几率） |
+|             | **Debuff**                                               | **DeathImpulse**                     | **Knockback**                                             |
+| ----------- | -------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------- |
+| 原始参数        | `DebuffChance` / `Damage` / `Frequency` / `Duration`     | `DeathImpulseMagnitude`              | `KnockbackChance` / `Magnitude`                           |
+| 参数存放        | BP → `Params`                                            | BP → `Params`                        | BP → `Params`                                             |
+| **在哪判定**    | **ExecCalc**（`My_DetermineDebuff`）                       | **不判定**（死了就飞）                        | **上游**：近战 `MakeDamageEffectParams…`／投射物 `OnSphereOverlap` |
+| **为什么在那判定** | 需要**目标抗性**（只有 ExecCalc 抓得到）；且 Chance 已进 Spec             | —                                    | Chance **没进 GE**，下游读不到（见 52.7）                            |
+| **结果放哪**    | Context：`bIsSuccessfulDebuff` + `DamageType` + 3 个 float | `Params.DeathImpulse` → Context      | `Params.Knockback` → Context                              |
+| 结果类型        | bool + Tag + float                                       | `FVector`                            | `FVector`                                                 |
+| **谁消费**     | `My_AuraAttributeSet::Debuff()`                          | `HandleIncomingDamage` 的 `bFatal` 分支 | `HandleIncomingDamage` 的 `!bFatal` 分支                     |
+| 最终表现        | 每秒掉血（DOT GE）                                             | `Mesh` / `Weapon` 的 `AddImpulse`     | `LaunchCharacter`                                         |
+| 触发时机        | 可能触发（几率）                                                 | **必触发**（只要致死）                        | 可能触发（几率）                                                  |
+
 
 ### 52.4 链路 A：Debuff（逐段）
 
-| 段 | 位置 | 做什么 |
-|---|---|---|
-| ① | 能力 BP | 配 `Damage Type` + `DebuffChance/Damage/Frequency/Duration` |
-| ② | `My_AuraDamageGameplayAbility.cpp:26-29` | 原样搬进 `Params`（**不判定**） |
-| ③ | `My_AuraAbilitySystemLibrary.cpp:137-141` | `AssignTagSetByCallerMagnitude` 写进 **Spec** |
-| ④ | `My_ExeCalc_Damage.cpp:72-152` | **判定**：读 Chance → 算「几率 × (100−抗性)/100」→ 掷骰 → 写 **Context** |
-| ⑤ | `My_AuraAttributeSet.cpp:192-195` | `IsSuccessfulDebuff` 为真 → 调 `Debuff()` |
-| ⑥ | `My_AuraAttributeSet.cpp:205-252` | 造动态 GE：`GrantedTags = DamageToDebuff[DamageType]`，`Period/Duration`，**按 Debuff Tag 分流加 Modifier** |
-| ⑦ | GE 每 tick | `IncomingDamage += DebuffDamage` → 回到 `HandleIncomingDamage` |
+| 段 | 位置                                        | 做什么                                                                                               |
+| - | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| ① | 能力 BP                                     | 配 `Damage Type` + `DebuffChance/Damage/Frequency/Duration`                                        |
+| ② | `My_AuraDamageGameplayAbility.cpp:26-29`  | 原样搬进 `Params`（**不判定**）                                                                            |
+| ③ | `My_AuraAbilitySystemLibrary.cpp:137-141` | `AssignTagSetByCallerMagnitude` 写进 **Spec**                                                       |
+| ④ | `My_ExeCalc_Damage.cpp:72-152`            | **判定**：读 Chance → 算「几率 × (100−抗性)/100」→ 掷骰 → 写 **Context**                                        |
+| ⑤ | `My_AuraAttributeSet.cpp:192-195`         | `IsSuccessfulDebuff` 为真 → 调 `Debuff()`                                                            |
+| ⑥ | `My_AuraAttributeSet.cpp:205-252`         | 造动态 GE：`GrantedTags = DamageToDebuff[DamageType]`，`Period/Duration`，**按 Debuff Tag 分流加 Modifier** |
+| ⑦ | GE 每 tick                                 | `IncomingDamage += DebuffDamage` → 回到 `HandleIncomingDamage`                                      |
 
 **关键代码：**
+
 ```cpp
 // ④ 判定（ExecCalc）
 const float EffectiveDebuffChance = SourceDebuffChance * (100.f - TargetDebuffResistance) / 100.f;
@@ -6934,54 +7095,57 @@ if (DebuffTagPtr->MatchesTagExact(GameplayTags.My_Debuff_Burn))  // ★ 只有�
 
 **「哪种伤害 → 哪种 Debuff」的表**（`My_AuraGamePlayTags_Singleton.cpp:305-309`）：
 
-| 伤害类型 | Debuff Tag | 现在有数值效果吗 |
-|---|---|---|
-| `My_DamageType.Fire` | `My_Debuff.Burn` | ✅ 每秒掉血 |
-| `My_DamageType.Lighting` | `My_Debuff.Stun` | ❌ 只挂 Tag |
-| `My_DamageType.Arcane` | `My_Debuff.Arcane` | ❌ 只挂 Tag |
+| 伤害类型                     | Debuff Tag           | 现在有数值效果吗 |
+| ------------------------ | -------------------- | -------- |
+| `My_DamageType.Fire`     | `My_Debuff.Burn`     | ✅ 每秒掉血   |
+| `My_DamageType.Lighting` | `My_Debuff.Stun`     | ❌ 只挂 Tag |
+| `My_DamageType.Arcane`   | `My_Debuff.Arcane`   | ❌ 只挂 Tag |
 | `My_DamageType.Physical` | `My_Debuff.Physical` | ❌ 只挂 Tag |
 
-> **「效果种类」由 Debuff Tag 决定，不是由 DamageType 决定。**
-> 判断要写 `if (DebuffTagPtr->MatchesTagExact(...))` 而不是 `if (DamageType == ...)` ——
+> **「效果种类」由 Debuff Tag 决定，不是由 DamageType 决定。**  
+> 判断要写 `if (DebuffTagPtr->MatchesTagExact(...))` 而不是 `if (DamageType == ...)` ——  
 > 将来物理配一个「流血」，只要加个分支，伤害类型那边的逻辑不用动。
+
 
 ### 52.5 链路 B：DeathImpulse（逐段）
 
-| 段 | 位置 | 做什么 |
-|---|---|---|
-| ① | 能力 BP | 配 `Death Impulse Magnitude`（6000~14000 量级） |
-| ② | `My_AuraDamageGameplayAbility.cpp:43` | 近战：`Params.DeathImpulse = ToTarget * Magnitude`（**必给，不掷骰**） |
-| ②' | `My_ProjectileActor.cpp:73` | 投射物：`= GetActorForwardVector() * Magnitude` |
-| ③ | `My_AuraAbilitySystemLibrary.cpp:133` | `SetDeathImpulse(Context, Params.DeathImpulse)` → 写 **Context** |
-| ④ | `My_AuraAttributeSet.cpp:169-178` | `bFatal` → `GetDeathImpulse(Context)` → `CombatInterface->Die(Impulse)` |
-| ⑤ | `My_CombatInterface.h:60` | `virtual void Die(const FVector& DeathImpulse) = 0;`（**跨类抽象口**） |
-| ⑥ | `MyCharacter_Base.cpp:107-110` | `Die()` → `MulticastHandleDeath(Impulse)`（NetMulticast） |
-| ⑦ | `MyCharacter_Base.cpp:113-126` | `Weapon->AddImpulse(Impulse * 0.1f, NAME_None, true)`<br>`GetMesh()->AddImpulse(Impulse, NAME_None, true)` |
+| 段  | 位置                                    | 做什么                                                                                                          |
+| -- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| ①  | 能力 BP                                 | 配 `Death Impulse Magnitude`（6000~14000 量级）                                                                   |
+| ②  | `My_AuraDamageGameplayAbility.cpp:43` | 近战：`Params.DeathImpulse = ToTarget * Magnitude`（**必给，不掷骰**）                                                  |
+| ②' | `My_ProjectileActor.cpp:73`           | 投射物：`= GetActorForwardVector() * Magnitude`                                                                  |
+| ③  | `My_AuraAbilitySystemLibrary.cpp:133` | `SetDeathImpulse(Context, Params.DeathImpulse)` → 写 **Context**                                              |
+| ④  | `My_AuraAttributeSet.cpp:169-178`     | `bFatal` → `GetDeathImpulse(Context)` → `CombatInterface->Die(Impulse)`                                      |
+| ⑤  | `My_CombatInterface.h:60`             | `virtual void Die(const FVector& DeathImpulse) = 0;`（**跨类抽象口**）                                              |
+| ⑥  | `MyCharacter_Base.cpp:107-110`        | `Die()` → `MulticastHandleDeath(Impulse)`（NetMulticast）                                                      |
+| ⑦  | `MyCharacter_Base.cpp:113-126`        | `Weapon->AddImpulse(Impulse * 0.1f, NAME_None, true)`<br />`GetMesh()->AddImpulse(Impulse, NAME_None, true)` |
 
 **方向差异（重要）：**
 
-| 来源 | 方向算法 | 说明 |
-|---|---|---|
-| 近战 | `(Target - Self).Rotation()` + `Pitch = 45°` | 对着目标，抬高 45°（斜上飞） |
-| 投射物 | `GetActorForwardVector()` | 顺着飞来的方向 |
+| 来源  | 方向算法                                         | 说明               |
+| --- | -------------------------------------------- | ---------------- |
+| 近战  | `(Target - Self).Rotation()` + `Pitch = 45°` | 对着目标，抬高 45°（斜上飞） |
+| 投射物 | `GetActorForwardVector()`                    | 顺着飞来的方向          |
 
 **为什么 `Die()` 要带参数？**（第 27 章「接口居中翻译」的同一套路）
+
 - `AttributeSet` **不能** `Cast<AAuraEnemy>`（会反向依赖、加新敌人要改数据层）
 - 所以定义 `ICombatInterface::Die(const FVector&)` —— **「你是战斗单位，就得能按这个方向死」**
 - 谁实现了接口谁就自动能用，`AttributeSet` 一行都不用改
 
-**注意**：`AddImpulse` 是 **`UPrimitiveComponent`** 的方法，不在 `AActor` / `ACharacter` 上 ——
+**注意**：`AddImpulse` 是 **`UPrimitiveComponent`** 的方法，不在 `AActor` / `ACharacter` 上 ——  
 所以必须先 `GetMesh()` / `Weapon` 拿到组件再调。
+
 
 ### 52.6 链路 C：Knockback（逐段）
 
-| 段 | 位置 | 做什么 |
-|---|---|---|
-| ① | 能力 BP | 配 `Knockback Chance`（示例 0 / 20）、`Knockback Magnitude`（示例 400 / 600） |
-| ② | `My_AuraDamageGameplayAbility.cpp:49-52` | **近战：在这里掷骰** `<br>` `if (FMath::RandRange(1,100) < KnockbackChance) Params.Knockback = ToTarget * Magnitude;` |
-| ②' | `My_ProjectileActor.cpp:76-89` | **投射物：撞人时掷骰** `<br>` 命中 → `Rotation.Pitch = 45°` → `Rotation.Vector() * Magnitude`；`else` 兜底清零 |
-| ③ | `My_AuraAbilitySystemLibrary.cpp:134` | `SetKnockback(Context, Params.Knockback)` |
-| ④ | `My_AuraAttributeSet.cpp:186-190` | 非致命分支：`GetKnockback(Context)` → `if (!IsNearlyZero(1.f))` → `Props.TargetCharacter->LaunchCharacter(Knockback, true, true)` |
+| 段  | 位置                                       | 做什么                                                                                                                         |
+| -- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| ①  | 能力 BP                                    | 配 `Knockback Chance`（示例 0 / 20）、`Knockback Magnitude`（示例 400 / 600）                                                         |
+| ②  | `My_AuraDamageGameplayAbility.cpp:49-52` | **近战：在这里掷骰** `<br>` `if (FMath::RandRange(1,100) < KnockbackChance) Params.Knockback = ToTarget * Magnitude;`               |
+| ②' | `My_ProjectileActor.cpp:76-89`           | **投射物：撞人时掷骰** `<br>` 命中 → `Rotation.Pitch = 45°` → `Rotation.Vector() * Magnitude`；`else` 兜底清零                              |
+| ③  | `My_AuraAbilitySystemLibrary.cpp:134`    | `SetKnockback(Context, Params.Knockback)`                                                                                   |
+| ④  | `My_AuraAttributeSet.cpp:186-190`        | 非致命分支：`GetKnockback(Context)` → `if (!IsNearlyZero(1.f))` → `Props.TargetCharacter->LaunchCharacter(Knockback, true, true)` |
 
 ```cpp
 // ④ 消费
@@ -6994,20 +7158,21 @@ if (!Knockback.IsNearlyZero(1.f))
 
 **为什么掷骰放"上游"而不是 `HandleIncomingDamage` 里？**
 
-> **因为 Debuff 的 DOT 每 tick 也会走 `HandleIncomingDamage`。**
-> 如果把掷骰放那里，就会变成「被灼烧时每 0.5 秒重新掷一次骰」——
+> **因为 Debuff 的 DOT 每 tick 也会走 `HandleIncomingDamage`。**  
+> 如果把掷骰放那里，就会变成「被灼烧时每 0.5 秒重新掷一次骰」——  
 > 烧着烧着人就被推着走。**一次攻击只能掷一次骰。**
+
 
 ### 52.7 ★ 判据：判定只能发生在「读得到 Chance 的地方」
 
-| 位置 | 读得到 `DebuffChance`? | 读得到 `KnockbackChance`? |
-|---|---|---|
-| 能力（`Params`） | ✅ | ✅ |
-| 投射物（成员 `DamageEffectParams`） | ✅ | ✅ |
-| **Spec / ExecCalc** | ✅（走了 SetByCaller） | ❌ **没写进去** |
-| **Context / AttributeSet** | ❌（只有判定结果） | ❌（只有结果向量） |
+| 位置                           | 读得到 `DebuffChance`? | 读得到 `KnockbackChance`? |
+| ---------------------------- | ------------------- | ---------------------- |
+| 能力（`Params`）                 | ✅                   | ✅                      |
+| 投射物（成员 `DamageEffectParams`） | ✅                   | ✅                      |
+| **Spec / ExecCalc**          | ✅（走了 SetByCaller）   | ❌ **没写进去**             |
+| **Context / AttributeSet**   | ❌（只有判定结果）           | ❌（只有结果向量）              |
 
-**根因**：`ApplyDamageEffect` 把 Debuff 的 4 个 float 都 `AssignTagSetByCallerMagnitude` 了，
+**根因**：`ApplyDamageEffect` 把 Debuff 的 4 个 float 都 `AssignTagSetByCallerMagnitude` 了，  
 **唯独没有 `My_Knockback_Chance`**：
 
 ```cpp
@@ -7025,77 +7190,82 @@ AssignTagSetByCallerMagnitude(EffectSpecHandle, My_Debuff_Frequency, Params.Debu
 ```
 
 **想让 Knockback 也去 ExecCalc 统一判定？要补两处：**
+
 1. `ApplyDamageEffect` 里加一行 `AssignTagSetByCallerMagnitude(..., My_Knockback_Chance, Params.KnockbackChance)`
 2. ExecCalc 里掷骰后 `SetKnockback(Spec.GetContext(), 方向向量)`
 
-| 方案 | 优点 | 缺点 |
-|---|---|---|
-| **当前（能力 + 投射物各自掷）** | 改动小 | **两处代码，容易漏**（近战就漏过一次） |
-| **搬进 ExecCalc** | 一处覆盖所有伤害路径；和 Debuff 对称 | 要补 SetByCaller + 方向计算 |
+| 方案                  | 优点                     | 缺点                    |
+| ------------------- | ---------------------- | --------------------- |
+| **当前（能力 + 投射物各自掷）** | 改动小                    | **两处代码，容易漏**（近战就漏过一次） |
+| **搬进 ExecCalc**     | 一处覆盖所有伤害路径；和 Debuff 对称 | 要补 SetByCaller + 方向计算 |
+
 
 ### 52.8 传输通道怎么选
 
-| 数据 | 走哪条通道 | 原因 |
-|---|---|---|
-| 伤害值、Debuff 4 个 float | **SetByCaller**（`TMap<FGameplayTag, float>`） | 是 float，且 ExecCalc 要读 |
-| `DeathImpulse` / `Knockback`（**FVector**） | **Context** | **`SetByCallerTagMagnitudes` 只能装 float，FVector 塞不进去** |
-| `bIsSuccessfulDebuff` / `IsBlockedHit` / `IsCriticalHit` | **Context** | 布尔结果，非 float |
+| 数据                                                       | 走哪条通道                                        | 原因                                                    |
+| -------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------- |
+| 伤害值、Debuff 4 个 float                                     | **SetByCaller**（`TMap<FGameplayTag, float>`） | 是 float，且 ExecCalc 要读                                 |
+| `DeathImpulse` / `Knockback`（**FVector**）                | **Context**                                  | **`SetByCallerTagMagnitudes` 只能装 float，FVector 塞不进去** |
+| `bIsSuccessfulDebuff` / `IsBlockedHit` / `IsCriticalHit` | **Context**                                  | 布尔结果，非 float                                          |
+
 
 ### 52.9 Context 的 NetSerialize 位表（加字段必看）
 
 `FMY_AuraGamePlayEffectContext::NetSerialize`（`My_AuraAbilityTypes.cpp`）：
 
-| 位 | 字段 |
-|---|---|
-| 0 | `Instigator` |
-| 1 | `EffectCauser` |
-| 2 | `AbilityCDO` |
-| 3 | `SourceObject` |
-| 4 | `Actors` |
-| 5 | `HitResult` |
-| 6 | `bHasWorldOrigin` |
-| 7 | `bIsBlockedHit` |
-| 8 | `bIsCriticalHit` |
-| 9 | **`bIsSuccessfulDebuff`** |
-| 10 | `DebuffDamage` |
-| 11 | `DebuffDuration` |
-| 12 | `DebuffFrequency` |
-| 13 | `DamageType` |
-| 14 | **`DeathImpulse`** |
-| 15 | **`Knockback`** |
+| 位  | 字段                        |
+| -- | ------------------------- |
+| 0  | `Instigator`              |
+| 1  | `EffectCauser`            |
+| 2  | `AbilityCDO`              |
+| 3  | `SourceObject`            |
+| 4  | `Actors`                  |
+| 5  | `HitResult`               |
+| 6  | `bHasWorldOrigin`         |
+| 7  | `bIsBlockedHit`           |
+| 8  | `bIsCriticalHit`          |
+| 9  | **`bIsSuccessfulDebuff`** |
+| 10 | `DebuffDamage`            |
+| 11 | `DebuffDuration`          |
+| 12 | `DebuffFrequency`         |
+| 13 | `DamageType`              |
+| 14 | **`DeathImpulse`**        |
+| 15 | **`Knockback`**           |
 
 ```cpp
 // ★★ 位数 = 最大位号 + 1。当前最大位号是 15，所以写 16。
 Ar.SerializeBits(&RepBits, 16);
 ```
 
-> ⚠️ **加了新字段却忘了改这里 → 新字段静默丢失**
+> ⚠️ **加了新字段却忘了改这里 → 新字段静默丢失**  
 > （只在客户端失效，不报错、不崩溃、很难查）。
+
 
 ### 52.10 文件 ↔ 函数 责任表
 
-| 文件 | 函数 | 在这三条链路里的角色 |
-|---|---|---|
-| `My_AuraDamageGameplayAbility.h` | `DebuffChance/Damage/Frequency/Duration`、`DeathImpulseMagnitude`、`KnockbackChance/Magnitude` | **三条链路的参数源头**（C++ 默认值） |
-| `My_AuraDamageGameplayAbility.cpp` | `MakeDamageEffectParamsFromClassDefaults` | **打包 `Params`**；近战算 `DeathImpulse`；**近战掷 Knockback** |
-| `My_ProjectileActor.cpp` | `OnSphereOverlap` | **投射物掷 Knockback**；投射物算 `DeathImpulse` |
-| `My_AuraAbilitySystemLibrary.cpp` | `ApplyDamageEffect` | **分流器**：float → SetByCaller；FVector/bool → Context |
-| 同上 | `Get/SetDeathImpulse`、`Get/SetKnockback`、`Get/SetDamageType`、`Get/SetDebuff…` | **Context 读写门面**（`static_cast` + 空指针检查） |
-| `My_ExeCalc_Damage.cpp` | `Execute_Implementation` | 抓 4 个抗性、调 `My_DetermineDebuff`、算最终伤害 |
-| 同上 | `My_DetermineDebuff` | **Debuff 判定**（掷骰 + 把结果写进 Context） |
-| `My_AuraAttributeSet.cpp` | `HandleIncomingDamage` | **总调度**：致命→`Die`；非致命→HitReact + `LaunchCharacter`；最后→`Debuff` |
-| 同上 | `Debuff` | **造 DOT GE**（GrantedTags + Period + 按 Debuff Tag 分流的 Modifier） |
-| `My_CombatInterface.h` | `Die(const FVector&)` | 跨类调用的**抽象口**（让 AttributeSet 不依赖具体角色类） |
-| `MyCharacter_Base.cpp` | `Die` / `MulticastHandleDeath` | **死亡表现**：`Mesh` / `Weapon` 的 `AddImpulse` |
-| `Enemy_Characte.cpp` | `Die` | 敌人额外处理（`SetLifeSpan` + 黑板 `Dead`） |
-| `My_AuraAbilityTypes.h` | `FMy_DamageEffectParams` | **参数原料箱**（BP → 打包 → 执行前） |
-| 同上 | `FMY_AuraGamePlayEffectContext` | **结果箱**（跨 Spec / ExecCalc / Post 传递） |
-| `My_AuraAbilityTypes.cpp` | `NetSerialize` | Context 的网络复制（位表见 52.9） |
-| `My_AuraGamePlayTags_Singleton.cpp` | `DamageToDebuff` / `DamageToResistance` | **伤害类型 → Debuff / 抗性** 的映射表 |
+| 文件                                  | 函数                                                                                           | 在这三条链路里的角色                                                     |
+| ----------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `My_AuraDamageGameplayAbility.h`    | `DebuffChance/Damage/Frequency/Duration`、`DeathImpulseMagnitude`、`KnockbackChance/Magnitude` | **三条链路的参数源头**（C++ 默认值）                                         |
+| `My_AuraDamageGameplayAbility.cpp`  | `MakeDamageEffectParamsFromClassDefaults`                                                    | **打包 `Params`**；近战算 `DeathImpulse`；**近战掷 Knockback**           |
+| `My_ProjectileActor.cpp`            | `OnSphereOverlap`                                                                            | **投射物掷 Knockback**；投射物算 `DeathImpulse`                         |
+| `My_AuraAbilitySystemLibrary.cpp`   | `ApplyDamageEffect`                                                                          | **分流器**：float → SetByCaller；FVector/bool → Context             |
+| 同上                                  | `Get/SetDeathImpulse`、`Get/SetKnockback`、`Get/SetDamageType`、`Get/SetDebuff…`                | **Context 读写门面**（`static_cast` + 空指针检查）                        |
+| `My_ExeCalc_Damage.cpp`             | `Execute_Implementation`                                                                     | 抓 4 个抗性、调 `My_DetermineDebuff`、算最终伤害                           |
+| 同上                                  | `My_DetermineDebuff`                                                                         | **Debuff 判定**（掷骰 + 把结果写进 Context）                              |
+| `My_AuraAttributeSet.cpp`           | `HandleIncomingDamage`                                                                       | **总调度**：致命→`Die`；非致命→HitReact + `LaunchCharacter`；最后→`Debuff`  |
+| 同上                                  | `Debuff`                                                                                     | **造 DOT GE**（GrantedTags + Period + 按 Debuff Tag 分流的 Modifier） |
+| `My_CombatInterface.h`              | `Die(const FVector&)`                                                                        | 跨类调用的**抽象口**（让 AttributeSet 不依赖具体角色类）                          |
+| `MyCharacter_Base.cpp`              | `Die` / `MulticastHandleDeath`                                                               | **死亡表现**：`Mesh` / `Weapon` 的 `AddImpulse`                      |
+| `Enemy_Characte.cpp`                | `Die`                                                                                        | 敌人额外处理（`SetLifeSpan` + 黑板 `Dead`）                              |
+| `My_AuraAbilityTypes.h`             | `FMy_DamageEffectParams`                                                                     | **参数原料箱**（BP → 打包 → 执行前）                                       |
+| 同上                                  | `FMY_AuraGamePlayEffectContext`                                                              | **结果箱**（跨 Spec / ExecCalc / Post 传递）                           |
+| `My_AuraAbilityTypes.cpp`           | `NetSerialize`                                                                               | Context 的网络复制（位表见 52.9）                                        |
+| `My_AuraGamePlayTags_Singleton.cpp` | `DamageToDebuff` / `DamageToResistance`                                                      | **伤害类型 → Debuff / 抗性** 的映射表                                    |
 
 ### 52.11 本次修掉的两个坑
 
 **坑 1：击退几率形同虚设（近战）**
+
 ```cpp
 // ❌ 改前：无条件赋值 → KnockbackChance 填 0 也照样击退
 Params.Knockback = ToTarget * KnockbackMagnitude;
@@ -7106,10 +7276,12 @@ if (FMath::RandRange(1, 100) < KnockbackChance)
     Params.Knockback = ToTarget * KnockbackMagnitude;
 }
 ```
-外加投射物补 `else { DamageEffectParams.Knockback = FVector::ZeroVector; }` 兜底
+
+外加投射物补 `else { DamageEffectParams.Knockback = FVector::ZeroVector; }` 兜底  
 （防止参数生成阶段预置过非零值）。
 
 **坑 2：所有 Debuff 都掉血**
+
 ```cpp
 // ❌ 改前：无条件加 IncomingDamage Modifier → Physical / Arcane / Stun 也每秒掉血
 Effect->Modifiers.Add(ModifierInfo);
@@ -7121,43 +7293,45 @@ if (DebuffTagPtr->MatchesTagExact(GameplayTags.My_Debuff_Burn))
 }
 ```
 
-**两个坑的共同点**：**「几率」这个词出现在代码里，但从来没有人读它。**
-配置项在蓝图里静静地躺着，代码一边倒地无条件执行 ——
+**两个坑的共同点**：**「几率」这个词出现在代码里，但从来没有人读它。**  
+配置项在蓝图里静静地躺着，代码一边倒地无条件执行 ——  
 **排查这类问题的第一步：全局搜那个参数名，看它被读过几次。**
+
 
 ### 52.12 一句话总结
 
-**三条链路共用一根骨架：
+**三条链路共用一根骨架：  
 `能力 BP 配参数 → MakeDamageEffectParamsFromClassDefaults 打包 → ApplyDamageEffect 分流 → ExecCalc 判定 → AttributeSet 消费`。**
 
-| | 判定在哪 | 结果怎么走 | 谁执行 |
-|---|---|---|---|
-| **Debuff** | **ExecCalc**（要目标抗性） | Context：bool + Tag + float | `Debuff()` 造 DOT GE → 每秒掉血 |
-| **DeathImpulse** | 不判定（致死必给） | `Params` → Context（FVector） | `Die()` → `MulticastHandleDeath` → `AddImpulse` |
-| **Knockback** | **上游**（能力 / 投射物，因为 Chance 没进 GE） | `Params` → Context（FVector） | `HandleIncomingDamage` → `LaunchCharacter` |
+|                  | 判定在哪                             | 结果怎么走                       | 谁执行                                             |
+| ---------------- | -------------------------------- | --------------------------- | ----------------------------------------------- |
+| **Debuff**       | **ExecCalc**（要目标抗性）              | Context：bool + Tag + float  | `Debuff()` 造 DOT GE → 每秒掉血                      |
+| **DeathImpulse** | 不判定（致死必给）                        | `Params` → Context（FVector） | `Die()` → `MulticastHandleDeath` → `AddImpulse` |
+| **Knockback**    | **上游**（能力 / 投射物，因为 Chance 没进 GE） | `Params` → Context（FVector） | `HandleIncomingDamage` → `LaunchCharacter`      |
 
-**判据：判定只能发生在「读得到 Chance 的地方」。**
-Debuff 的 Chance 走了 SetByCaller 进 Spec → ExecCalc 能判；
+**判据：判定只能发生在「读得到 Chance 的地方」。**  
+Debuff 的 Chance 走了 SetByCaller 进 Spec → ExecCalc 能判；  
 Knockback 的 Chance 没进 GE → 只能在调用 `ApplyDamageEffect` 之前判。
 
 **传输通道的规矩：float 走 SetByCaller（ExecCalc 要读），FVector / bool 走 Context。**
 
-**`Die(const FVector&)` 之所以要带参数：让 `AttributeSet` 通过 `ICombatInterface` 调用，
+**`Die(const FVector&)` 之所以要带参数：让 `AttributeSet` 通过 `ICombatInterface` 调用，  
 不 `Cast` 到任何具体角色类（同第 27 章「接口居中翻译」）。**
 
 ---
 
 ## 五十三、FireBolt 多火球生成 + 追踪（Homing）
 
-> 需求：一次施法发射**多枚**焰矢，呈**扇形均匀散开**，并且**每一枚都能自己追踪目标**。
+> 需求：一次施法发射**多枚**焰矢，呈**扇形均匀散开**，并且**每一枚都能自己追踪目标**。  
 > 目标可能是**敌人 Actor**，也可能是**地面上的一个点**。
 
 ### 53.1 拆成两个独立问题
 
-| 问题 | 本质 | 用到的机制 |
-|---|---|---|
-| **多火球** | 每次循环换一个**朝向** | `GetEvenSpreadRotators` + 循环 `SpawnActorDeferred` |
-| **追踪** | 给每枚弹指定一个**追踪目标组件** | `ProjectileMovement->HomingTargetComponent` |
+| 问题      | 本质                 | 用到的机制                                             |
+| ------- | ------------------ | ------------------------------------------------- |
+| **多火球** | 每次循环换一个**朝向**      | `GetEvenSpreadRotators` + 循环 `SpawnActorDeferred` |
+| **追踪**  | 给每枚弹指定一个**追踪目标组件** | `ProjectileMovement->HomingTargetComponent`       |
+
 
 ### 53.2 多火球：扇形均匀扩散
 
@@ -7199,23 +7373,25 @@ CurrentAngle = -总角度/2 + 总角度 × i/(Count-1)
 
 **角度分配表**（`SpawnSpread = 90`，轴 = `FVector::UpVector` → 水平扇开）：
 
-| Count | 各发的角度 |
-|---|---|
-| 1 | 0°（特例） |
-| 2 | −45°, +45° |
-| 3 | −45°, 0°, +45° |
-| 4 | −45°, −15°, +15°, +45° |
-| 5 | −45°, −22.5°, 0°, +22.5°, +45° |
+| Count | 各发的角度                          |
+| ----- | ------------------------------ |
+| 1     | 0°（特例）                         |
+| 2     | −45°, +45°                     |
+| 3     | −45°, 0°, +45°                 |
+| 4     | −45°, −15°, +15°, +45°         |
+| 5     | −45°, −22.5°, 0°, +22.5°, +45° |
 
-> **注意 `(Count - 1)` 这个分母** —— 它保证**首尾正好落在 ±总角度/2 上**（而不是平分区间）。
+> **注意 `(Count - 1)` 这个分母** —— 它保证**首尾正好落在 ±总角度/2 上**（而不是平分区间）。  
 > 所以 `Count == 1` 会**除以 0**，必须单独处理（这段代码已经挡了）。
 >
 > 另外还有一个 `GetEvenSpreadDirections` 版本返回 `FVector`，逻辑完全一样，只是不转 `FRotator`。
 
 **火球数量**（`My_AuraFireBolt.cpp`）：
+
 ```cpp
 NumProjectiles = FMath::Min(NumProjectiles, GetAbilityLevel());   // 每级多一发，但有上限
 ```
+
 
 ### 53.3 `SpawnActorDeferred`：为什么不能直接用 `SpawnActor`
 
@@ -7237,14 +7413,15 @@ Projectile->ProjectileMovement->HomingTargetComponent = ...;
 Projectile->FinishSpawning(SpawnTransform);             // ← 到这里 BeginPlay 才执行
 ```
 
-| | `SpawnActor` | `SpawnActorDeferred` |
-|---|---|---|
-| 执行顺序 | Spawn → **立即 BeginPlay** → 返回指针 | Spawn → 返回指针（**未 BeginPlay**）→ 你设置属性 → `FinishSpawning` → BeginPlay |
-| 能改构造后的成员吗 | ✅ 能改，但 `BeginPlay` 已经跑过了 | ✅ **能在 BeginPlay 前设好** |
-| 用途 | 一般 Actor | **需要"出生前配置"的 Actor**（投射物、特效） |
+|           | `SpawnActor`                    | `SpawnActorDeferred`                                                |
+| --------- | ------------------------------- | ------------------------------------------------------------------- |
+| 执行顺序      | Spawn → **立即 BeginPlay** → 返回指针 | Spawn → 返回指针（**未 BeginPlay**）→ 你设置属性 → `FinishSpawning` → BeginPlay |
+| 能改构造后的成员吗 | ✅ 能改，但 `BeginPlay` 已经跑过了        | ✅ **能在 BeginPlay 前设好**                                              |
+| 用途        | 一般 Actor                        | **需要"出生前配置"的 Actor**（投射物、特效）                                        |
 
-> 这也是 `DamageEffectParams` 为什么标 `meta=(ExposeOnSpawn = true)`（`My_ProjectileActor.h:26`）——
+> 这也是 `DamageEffectParams` 为什么标 `meta=(ExposeOnSpawn = true)`（`My_ProjectileActor.h:26`）——  
 > 它本来就是给 deferred spawn 用的。
+
 
 ### 53.4 追踪：两种目标，两种接法
 
@@ -7267,10 +7444,11 @@ Projectile->ProjectileMovement->bIsHomingProjectile = bLaunchHomingProjectile;
 Projectile->ProjectileMovement->HomingAccelerationMagnitude = FMath::FRandRange(HomingAccelerationMin, HomingAccelerationMax);
 ```
 
-**为什么 Actor 要检查 `Implements<UMy_CombatInterface>()`？**
-因为 `HomingTarget` 是从蓝图传进来的 `AActor*`，可能是地面点（用 `AActor*` 传的 **nullptr 之外的占位**），
-也可能是敌人。**用接口而不是 `Cast<AAuraEnemy>`** —— 和第 27/52 章同一个思路：
+**为什么 Actor 要检查 `Implements<UMy_CombatInterface>()`？**  
+因为 `HomingTarget` 是从蓝图传进来的 `AActor*`，可能是地面点（用 `AActor*` 传的 **nullptr 之外的占位**），  
+也可能是敌人。**用接口而不是 `Cast<AAuraEnemy>`** —— 和第 27/52 章同一个思路：  
 「你是战斗单位，就能被追踪」。
+
 
 ### 53.5 ★★ 最重要的一条：地面追踪点的 **GC 坑**
 
@@ -7462,6 +7640,8 @@ bReplicates = true，属性标了 Replicated      → 客户端看得到 + 拿�
 
 （`bReplicateMovement` 是"位置同步"的开关，方案 A 是"客户端本地也模拟"，**两者不要同时开**，会打架抖动。）
 
+
+
 ### 54.4 方案 A：复制「能重建状态的信息」，而不是「重建好的对象」
 
 **核心思想：**
@@ -7534,6 +7714,8 @@ void AMy_ProjectileActor::ApplyHomingSetup()
 
 **所以复制"目标是谁 / 在哪"（`AActor*` + `FVector`），客户端自己造。**
 
+
+
 ### 54.5 ★ 客户端的调用时序：`OnRep` 与 `BeginPlay`（引擎证据）
 
 | 端 | 时序 |
@@ -7600,6 +7782,8 @@ void AActor::PostNetInit()
 > **这就是为什么把它抽成一个"幂等"函数，让 `BeginPlay` + `OnRep` 都调它** ——
 > 不管引擎在哪个时机回调、回调几次，结果都对。
 
+
+
 ### 54.8 ⚠️ 踩到的编译坑：`ENetMode` **不是 UENUM**
 
 写诊断日志时想这样写：
@@ -7639,6 +7823,8 @@ FORCEINLINE static FString GetValueAsString(const EnumType EnumeratorValue)
 
 （`ENetMode` 只用于 `AActor::GetNetMode()` 这类地方，**没有反射信息**。）
 
+
+
 ### 54.9 `#if ENABLE_DRAW_DEBUG` 与 `UKismetSystemLibrary::DrawDebugXxx` 的区别
 
 | | **全局函数版**（`DrawDebugHelpers.h`） | **蓝图库版**（`UKismetSystemLibrary`） |
@@ -7666,6 +7852,8 @@ void UKismetSystemLibrary::DrawDebugLine(const UObject* WorldContextObject, ...)
 
 > **一句话**：全局版**声明本身被裁掉** → 调用处必须自己加 `#if`；
 > 蓝图库版把 `#if` 藏进函数体 → **调用处不用管**。
+
+
 
 ### 54.10 诊断日志模板（可直接抄）
 
@@ -7712,6 +7900,8 @@ static void LogHomingState(const AMy_ProjectileActor* P, const TCHAR* Phase)
 	}
 #endif
 ```
+
+
 
 ### 54.11 实测日志解读（修复成功的样子）
 
@@ -7931,6 +8121,8 @@ void UGameplayAbility_CharacterJump::InputReleased(...)
 > **为什么非它不可**：`Held` 从不广播，`Spec.InputPressed` 标记 Task 又只在创建时读一次
 > → **第二次按下没有任何其他机制能通知到 Task**。
 
+
+
 ### 55.10 引擎的"标准答案"：`AbilityLocalInputPressed`
 
 `AbilitySystemComponent_Abilities.cpp:2483-2511`（**一个函数干完所有事**）：
@@ -8019,6 +8211,8 @@ for (FGameplayAbilitySpec& Spec : ActivatableAbilities.Items)
 
 ---
 
+
+
 ### 56.1 ★ 核心结论：复制的是「事件」，不是「特效」
 
 先纠正一个最根本的认知：
@@ -8092,6 +8286,8 @@ if (IsOwnerActorAuthoritative())
 **所以服务器端 `OnActive` 的唯一来源，就是那个多播 RPC 在服务器本地也执行了一次。**
 
 ---
+
+
 
 ### 56.2 ★ 客户端的 `OnRemove` 只有【一条路】能走到
 
@@ -8169,6 +8365,8 @@ void FActiveGameplayCue::PreReplicatedRemove(const struct FActiveGameplayCueCont
 
 ---
 
+
+
 ### 56.3 ★ 实测数据：一次客户端施法，客户端 `On Active` 跑了 2 次
 
 > ⚠️ **前提（2026-10-07 补充）**：本节这次实验的 cue 是加在**自己**身上的（Target = self / `On Owner`），所以客户端能预测。
@@ -8205,6 +8403,8 @@ Client 1: [ON ACTIVE]  IsServer=false  HasAuth=true
    ↑ ① 那个永久残留 ❌
 ```
 
+|  |  |  |
+| --- | --- | --- |
 **循环串**：`Ca Sa Ca Sr Cr | Ca Sa Ca Sr Cr | …`
 
 | 截到的 5 行窗口 | 对应位置 |
@@ -8222,6 +8422,8 @@ Client 1: [ON ACTIVE]  IsServer=false  HasAuth=true
 | **Client 1** | **2** ⚠️ | **1** | ❌ **剩一个** |
 
 ---
+
+
 
 ### 56.4 为什么会多出 ③：多播 RPC 的「吸收」机制失效了
 
@@ -8315,6 +8517,8 @@ FORCEINLINE_DEBUGGABLE bool AActor::HasAuthority() const
 
 ---
 
+
+
 ### 56.7 ⚠️ 踩坑：蓝图里**没有** `Get Net Mode` / `Get Local Role`
 
 这两个名字是 **C++ 侧**的叫法，蓝图里**不存在**：
@@ -8346,6 +8550,8 @@ private:
 | `Is Standalone` | `KismetSystemLibrary.h:221` |
 
 ---
+
+
 
 ### 56.8 调试打印的正确姿势
 
@@ -8408,6 +8614,8 @@ On Active
 
 ---
 
+
+
 ### 56.10 三种修复方案对比
 
 | 方案 | 改动量 | 稳健性 | 说明 |
@@ -8439,6 +8647,8 @@ On Active
 
 ---
 
+
+
 ### 56.12 文件 ↔ 源码 速查表
 
 | 概念 | 位置 |
@@ -8463,6 +8673,8 @@ On Active
 | `Has Authority` 蓝图节点 | `Actor.h:1648` |
 
 ---
+
+
 
 ### 56.13 一句话总结
 
@@ -8492,6 +8704,8 @@ On Active
 > **背景**：3 人 Listen Server（Server + Client 1 + Client 2）。
 > `My_GA_Electrocute` 里有两种 cue 调用，目标不同：
 >
+|  |  |  |  |
+| --- | --- | --- | --- |
 > | 节点 | Target | cue 落在谁的 ASC 上 |
 > |---|---|---|
 > | `Add GameplayCue On Actor (Looping)` | Mouse Hit Actor（**敌人**） | 敌人的 ASC |
@@ -8518,6 +8732,8 @@ On Active
 > **一句话**：去重是「服务器打包时就没把 key 发给别人」；回执是「服务器回头告诉你那笔账平不平」。
 
 ---
+
+
 
 ### 57.2 ★ key「只回原主」——去重的真正机制
 
@@ -8568,6 +8784,8 @@ bool IsLocalClientKey() const { return Current > 0 && !bIsServerInitiated; }
 
 ---
 
+
+
 ### 57.3 Add 的送达通道有**三条**，分工明确
 
 | 事件 | 谁送到的 | 去重判据 |
@@ -8600,6 +8818,8 @@ void FActiveGameplayCue::PreReplicatedRemove(const FActiveGameplayCueContainer &
 `// Don't need to multicast broadcast this, ActiveGameplayCues replication handles it`）。
 
 ---
+
+
 
 ### 57.4 ★ 预测正确性怎么判定：一张「欠条」+ 一次「对账」
 
@@ -8645,6 +8865,8 @@ void UAbilitySystemComponent::OnPredictiveGameplayCueCatchup(FGameplayTag Tag)
 > **所以客户端不需要「自己检查」预测对不对**：服务器要么把 key 写进回执表（确认），要么发失败通知/被跨过去（拒绝），两种都会执行那张欠条，而欠条里的 tag 计数差自己会说该不该撤。
 
 ---
+
+
 
 ### 57.5 ★★ 本文重点：预测只作用于「客户端有 key 的 ASC」
 
@@ -8742,6 +8964,8 @@ Target=self / `On Owner` 那条路，客户端确实预测了。**所以 56.3 �
 > **教训：调 GameplayCue 的网络表现之前，先问一句「这个 cue 是加在谁身上的」，再问「这个 GA 的 NetExecutionPolicy 是什么」。这两个问题的答案基本就决定了你会看到几次、谁先。**
 ---
 
+
+
 ### 57.10 ★★ 速查：`To Owner` vs `On Actor` × 窗口内 / 窗口外
 
 先记住两个节点族的**本质差别**：
@@ -8759,6 +8983,8 @@ Target=self / `On Owner` 那条路，客户端确实预测了。**所以 56.3 �
 | **`On Actor`** | 服务器带**你的 key** → 广播被你跳过 → **你看不到** ❌ | key 为空 → 人人各播一次 → **1 次、都看得见** ✅ |
 
 ---
+
+
 
 ### 57.11 已经踩过的三个坑（都有实测日志）
 
@@ -8819,6 +9045,8 @@ FScopedPredictionWindow ScopedPrediction(AbilitySystemComponent.Get());   // 单
 > 决定「几次 / 看不看得到」的，是**放在窗口内还是窗口外**。
 ---
 
+
+
 ### 57.13 ★★ `...On Actor` 那一族 = 服务器专属（客户端静默空操作）
 
 `GameplayCueFunctionLibrary` 的三个函数（蓝图显示名 `... On Actor (Looping/Burst)`）内部是同一套逻辑：
@@ -8858,6 +9086,8 @@ void UGameplayCueFunctionLibrary::AddGameplayCueOnActor(AActor* Target, FGamepla
 > → **数组复制是客户端唯一能收到移除的通道** → **服务器不移除 = 客户端永远残留**。
 
 ---
+
+
 
 ### 57.14 ★★ 服务器必须做的事，不能排在"会被打断的异步链"后面
 
@@ -8992,6 +9222,8 @@ $b = [IO.File]::ReadAllBytes($f)
 [IO.File]::WriteAllBytes($f, [byte[]](239,187,191) + $b)
 ```
 
+
+
 ### 58.6 ⚠️ 中文字符串字面量必须写成一个引号，禁止跨行拼接（2026-09-14 实证）
 
 **这是折腾最久的一个坑，结论是二进制层面验证过的。**
@@ -9104,6 +9336,8 @@ LogAbilitySystem: Error: FActiveGameplayEffect::PostReplicatedAdd
     Received ReplicatedGameplayEffect with no UGameplayEffect def. (BP_Goblin_C_2)
 ```
 
+
+
 ### 59.2 根因：`NewObject` 出来的 GE 传不过去
 
 `My_AuraAttributeSet::Debuff()` 里的写法（第 47 章实现）：
@@ -9178,6 +9412,8 @@ AbilitySystemComponent->SetReplicationMode(EGameplayEffectReplicationMode::Minim
 > 由此产生的 `PostReplicatedAdd / PreReplicatedRemove` 报错**已知且接受**（不影响功能，详见 59.5c）。
 > **换资产 GE 属于"重构"，留到教程完成后再说。**
 
+
+
 ### 59.3 四种可选修法（按正统程度）
 
 | 方案 | 改资产 | 客户端拿到 Tag | AnimBP 要改 | 适用 |
@@ -9200,6 +9436,8 @@ AbilitySystemComponent->SetReplicationMode(EGameplayEffectReplicationMode::Minim
 > 顺带：**Modifier（掉血等数值）** 无论如何都不会复制到客户端 ——
 > 客户端看到的「掉血」其实是 **`Health` 属性本身在复制**（`FOnAttributeChangeData`），
 > 不是客户端自己算的伤害。**不要把这两件事混为一谈。**
+
+
 
 ### 59.4 采用的方案：复制 bool + OnRep（教程模式）
 
@@ -9235,6 +9473,8 @@ void AMyCharacter_Base::StunTagChanged(const FGameplayTag CallBackTag, int32 New
 
 `OnRep_Stunned()` 本身可以是空的（教程版就是空的），
 它的作用是「**提供一个"值变了"的回调触发点**」，AnimBP 直接读 `bIsStunned` 变量。
+
+
 
 ### 59.5 为什么 Loose Tag 要挂在 OnRep 里（★★核心洞察）
 
@@ -9290,6 +9530,8 @@ void AAuraCharacter::OnRep_Stunned()
 > 服务器不需要屏蔽玩家输入，且客户端会自己挂。
 > **只在 OnRep 里挂**（OnRep 只在客户端跑）。
 
+
+
 ### 59.5b ★两个 Debuff 的完整流程对比（敌人 Burn vs 玩家 Stun）
 
 这是本次排查最有价值的一张图 —— 同样是「 `Debuff()` 造动态 GE、挂 Tag 」，
@@ -9336,6 +9578,8 @@ void AAuraCharacter::OnRep_Stunned()
 > **结论**：**别把「动态 GE 不复制」当成万能解释。**
 > 真正决定行为的是 **ASC 的 `ReplicationMode`**：
 > `Minimal` 只发 Tag → 动态 GE 的 Tag 照样到；`Mixed`/`Full` 要发 GE → 动态 GE 就废了。
+
+
 
 ### 59.5c 玩家 vs 玩家（2 个客户端）必现的三条报错（★不影响功能）
 
@@ -9408,6 +9652,8 @@ LogAbilitySystem: Error: Received PreReplicatedRemove with no UGameplayEffect de
   （后者把 Tag 额外记到 `ReplicatedLooseTags`，该容器有 `DOREPLIFETIME`）
 
 > **客户端 `OnRep` 里必须用非复制版** —— 复制版要求 Authority，客户端调用会失败。
+
+
 
 ### 59.8 敌人的 Stun 动画打断：两端都要做
 
@@ -9499,6 +9745,8 @@ DebuffDuration = 5s
 按 59 章的说法，玩家 ASC 是 `Mixed`，那"所有客户端"都应该拿不到 Tag 才对。
 实测却是一半一半。说明真正的机制不是「Mixed 会复制 GE 本体」这么简单。
 
+
+
 ### 60.2 真正的原因：`MinimalReplicationTags` 带 `COND_SkipOwner`
 
 ASC 上跟 GE 有关的复制属性**不止一个**，各自有各自的收件人规则
@@ -9541,6 +9789,8 @@ DOREPLIFETIME_WITH_PARAMS_FAST(UAbilitySystemComponent, MinimalReplicationTags, 
 
 **所以「改 `ReplicationMode`」永远动不了 Tag 通道 —— 它们走的是两套完全不同的机制。**
 
+
+
 ### 60.4 两条通道 + 谁走哪条
 
 | 通道 | 内容 | 收件人由谁决定 |
@@ -9573,6 +9823,8 @@ UpdateOwnerTagMap();                 // :1327-1334
 // → Owner->SetTagMapCount(Tag, Count)  → 本地 ASC 的 Tag 计数真的变了
 //   → RegisterGameplayTagEvent 回调触发 → DebuffTagChanged → Activate() → 特效 ✅
 ```
+
+
 
 ### 60.5 为什么「把玩家改成 `Minimal`」是死路
 
@@ -9616,6 +9868,8 @@ InternalOnActiveGameplayEffectAdded(*this);
 > 但更准确的原因是 —— **`COND_SkipOwner` 与 `ReplicationMode` 无关，
 > 改 Minimal 后 owner 两条通道都没有**。
 > 报错消失只是因为"不再尝试发 GE"，不是修好了。
+
+
 
 ### 60.6 `ReplicationMode` 是「服务器端的逐连接发送策略」
 
@@ -9672,6 +9926,8 @@ if (DeltaParms.Writer != nullptr && Owner != nullptr)
 **★ `ReplicationMode` 只在「复制/发包阶段」起作用**：
 GE 的**应用阶段**（`ApplyGameplayEffectSpecToSelf` → 进容器 / 改属性 / 挂 Tag）**完全不看它**。
 
+
+
 ### 60.7 本次修复：特效改由复制 bool 驱动
 
 **问题**：`OnRep_Stunned()` 里漏了 `StunDebuffComponent->Activate()/Deactivate()`；
@@ -9725,6 +9981,8 @@ owner 走 `bIsStunned` / `bIsBurned`。两边都调 `Activate()`，幂等，不�
 `HomingTargetActor` / `HomingTargetLocation` / `bHomingEnabled` / `HomingAcceleration`
 + `OnRep_HomingSetup` + `ApplyHomingSetup`。
 
+
+
 ### 61.2 其实一行就够
 
 ```cpp
@@ -9772,6 +10030,8 @@ DOREPLIFETIME_ACTIVE_OVERRIDE_FAST(AActor, ReplicatedMovement, IsReplicatingMove
 
 长按电击打一个高血量敌人，蓝量耗尽时报访问违例。调试器停在 `My_ExeCalc_Damage.cpp`：
 `TargetASC: NULL`、`TargetAvatar: NULL`，而 `SourceASC` / `SourceAvatar` 正常。
+
+
 
 ### 62.2 根因：`TargetASC` 是弱指针，目标一进 PendingKill 就变 null
 
@@ -9942,6 +10202,8 @@ void K2_OnEndAbility(bool bWasCancelled);
 - 服务器被 `ServerEndAbility` 远程结束 → 服务器跑 ✓（晚约 1 RTT）
 - 松手 / 蓝量耗尽 / 被打断 / 死亡 → **全路径覆盖** ✓
 
+
+
 ### 64.4 ★★ 根因 ②：客户端删 Cue 需要"预测窗口"
 
 ```cpp
@@ -9987,6 +10249,8 @@ return;                      // 只删一条
 → 删一条剩一条（特效不消失）+ FastArray 失步 → 服务器下次全量重传把删掉的又送回来。
 
 **服务器为什么没问题**：它是权威，不吃自己的复制 → 只有一条 → 删掉就是真删掉。
+
+
 
 ### 64.6 ★ 复制通道：这两个都是**无条件复制**
 
@@ -10046,6 +10310,8 @@ TrackedGameplayCues.Empty();
   `Add Gameplay Cue On Actor`（`UGameplayCueFunctionLibrary`）不在名单
   → **目标身上的 Cue 还是得手清**
 
+
+
 ### 64.9 `EndAbility` 完整时序
 
 ```
@@ -10104,6 +10370,8 @@ int32 Level = 1;
 敌人**近战攻击**命中时崩：异常 `0x80000003`，调试器停在 `FArchive::IsLoading()` 的
 `return ArIsLoading;`。
 
+
+
 ### 65.2 ⚠️ 先纠正一个误导：那一行不是崩溃点
 
 **`0x80000003` 是断点指令（`EXCEPTION_BREAKPOINT`）**，在 UE 里等于
@@ -10147,10 +10415,14 @@ static const uint8 MAX_LEVEL = (1 << NUM_LEVEL_BITS) - 1;   // ★ 31
 等级字段如果按 int32 传就是 32 bit，用 `SerializeBits(..., 5)` 只要 **5 bit** —— **纯粹为了省带宽**。
 注释写得很直白：设计时只打算支持到 **~20 级**。
 
+|  |  |
+| --- | --- |
 而且 `:1012` 是 `if (AbilityLevel != 1) RepBits |= (1 << REP_AbilityLevel);`
 —— **值等于 1 时这个字段根本不进复制流**，那个 ensure 也就不会跑。
 
 **这是引擎硬限制，绕不过去**（除非改引擎源码）。
+
+
 
 ### 65.4 ★★ 关键：Cue 里的 `AbilityLevel` 不是你手填的
 
@@ -10243,6 +10515,8 @@ FGameplayAbilitySpec AbilitySpec = FGameplayAbilitySpec(AbilityClass, AbilityLev
 
 根源：主动能力的"结束条件"写在能力自己内部（蒙太奇播完 / 事件到达 / 松手），所以它既是发起者也是终结者；被动能力装备后常驻，**没有自然结束点**，"该结束了"这个信息只存在于 ASC 那一侧（玩家在技能树里换槽），能力自己感知不到。
 
+
+
 ### 66.2 主动能力的五步
 
 **① 授予** —— `AddCharacterAbilities`（`AuraAbilitySystemComponent.cpp:52-66`）
@@ -10285,6 +10559,8 @@ ActivateAbility
 - `WaitGameplayEvent` 处理完 → `EndAbility`
 - 松手（`WaitInputRelease` 回调）→ `EndAbility`
 - 中途放弃 → `CancelAbility`（例：`My_AuraBeamSpell.cpp:21` 鼠标没打中地形）
+
+
 
 ### 66.3 被动能力的五步
 
@@ -10375,6 +10651,8 @@ if (AbilityTags.HasTagExact(AbilityTag))       // 广播的是我吗
 
 被动技能只有走到 `Equipped` 才会被激活；这套状态同时驱动技能树 UI 的显示。
 
+
+
 ### 66.7 实现被动能力的工作清单（按依赖顺序）
 
 **第 0 步 · 先修一个手误**
@@ -10418,6 +10696,8 @@ if (AbilityTags.HasTagExact(AbilityTag))       // 广播的是我吗
 
 没有"技能 → 键位"的映射表，Spec 上也没有 `KeyIndex` 这类字段。键位就是一个标签：贴上就是装上，撕掉就是卸下。所以输入侧的匹配代码**永远不用改**。
 
+
+
 ### 67.2 AbilityInfo 到 UI：两个数据源 + 一条拼装规则
 
 **静态源** —— `UMy_AbilityInfo : UDataAsset`（`MY_AbilitySystem/Data/My_AbilityInfo.h`），资产 `Content/MyBlueprints/AbilitySystem/Data/My_DA_AbilityInfo.uasset`，挂在 `AMyGameModeBase::AbilityInfo`（`MyGameModeBase.h:24`），经 `UMy_AuraAbilitySystemLibrary::GetAbilityInfo(WorldContext)`（`My_AuraAbilitySystemLibrary.cpp:174`）取。
@@ -10460,6 +10740,8 @@ OnAbilityInfo.Broadcast(info);                                             // �
 
 **C · 装备精确** —— `ClientEquipAbility` RPC → `OnAbilityEquipped` 回调（`My_SpellMenuWidgetController.cpp:263-288`），广播**两条**：旧槽（`AbilityTag = None` + `InputTag = PreSlot`）+ 新槽（真实技能 + `Slot`）。
 
+
+
 ### 67.4 换键位（键1 → 键2）的完整流程
 
 **输入侧（读）**
@@ -10495,6 +10777,8 @@ for (FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
 
 **换完不需要任何"重新注册"或"重绑输入"** —— 因为匹配本来就是 Tag 对 Tag。按 1 时 `My_InputTag.1` 已经不在任何 Spec 上，循环一轮谁都不匹配，什么都不发生。
 
+
+
 ### 67.5 PreSlot：服务器逻辑一次都没用过它
 
 `PreSlot` 从第①步抓下来、第⑧步传出去，**中间五步全是闲置的**。它唯一的作用是让客户端知道"哪个槽空了"。
@@ -10522,6 +10806,8 @@ OnAbilityInfo.Broadcast(LastSlotInfo);
 **边界情况**：纯换键时 `PreSlot` = 旧 InputTag；首次装备（Unlocked 无槽）时 `PreSlot` = 空 tag → 广播出去的"空 info"里 `AbilityTag = None` + `InputTag` 非法 → UI 找不到槽位 → 自然忽略（前提是 UI 里没写 `check` 或直接索引）。
 
 **C++ 细节**：`:425` 是 `const FGameplayTag& PreSlot = GetInputTagFromAbilitySpec(*AbilitySpec);`。该函数**按值返回**，用 const 引用接住会触发**生命周期延长**，作用域结束才析构 —— 安全，不是悬垂引用。
+
+
 
 ### 67.6 UI 侧：一份 info，两个匹配键，两类球
 
@@ -10553,6 +10839,8 @@ if (info.InputTag.IsValid() && info.InputTag == MyInputTag)   // ★ IsValid 不
 
 比对要用**精确相等**（BP 的 `Equal (GameplayAbilityTag)` 节点），**不要用层级匹配** —— `My_InputTag` 是 `My_InputTag.1` 的父级，层级匹配会让一个 `My_InputTag` 命中所有槽位。
 
+
+
 ### 67.7 被动槽位的 InputTag 从哪来
 
 tag 在项目里出现**两次**，是同一条字符串的两个副本，靠"点击槽位"建立联系：
@@ -10579,6 +10867,8 @@ Tag 已注册 ✓：`My_InputTag.Passive.1` / `.2` 在 `My_AuraGamePlayTags_Sing
 
 另外：`My_InputTag.Passive.*` **不会**被用来按键激活 —— `UMy_AuraInputConfig` 里只配了 LMB/RMB/1~5，没有被动那两个。它是纯标识 tag。
 
+
+
 ### 67.8 ★ 顺链查出的两个缺陷（尚未修）
 
 **缺陷一：被动技能装不进槽**
@@ -10593,6 +10883,8 @@ GiveAbilityAndActivateOnce(AbilitySpec);      // ← 缺 AddTag(My_Abilities_Sta
 教程版 `AuraAbilitySystemComponent.cpp:73` 有这一行。连锁后果：
 
 1. 被动技能 Spec 上没有任何 Status tag → `GetStatusTagFromAbilitySpec` 返回空 tag
+|  |  |  |
+| --- | --- | --- |
 2. `ServerEquipAbility` 第②步 `bStatusValid = (StatusTag == Equipped || Unlocked)` → **false**
 3. → 第③④⑤⑥⑦ 全跳过 → **`AddTag(Slot)` 没执行，InputTag 没写进 Spec**
 4. 但第⑧步 `ClientEquipAbility(...)` **写在 `if` 外面，无条件执行** → UI 收到"已装备"广播 → **球亮起来（假象）**
@@ -10653,6 +10945,8 @@ if (bStatusValid)
 > 本章两件事：① 按"能看懂"的标准重写 `ServerEquipAbility`，把 67.8 / 67.9 列的问题一次修掉；
 > ② 补上一直含糊的两块底层机制 —— `FScopedAbilityListLock` 到底锁什么、`MarkAbilitySpecDirty` 到底为什么必须调。
 
+
+
 ### 68.1 教程版为什么"看起来乱"
 
 教程 `AuraAbilitySystemComponent.cpp:338-387` 的结构：
@@ -10683,6 +10977,8 @@ ClientEquipAbility(...);                        // ← 在 if 外面，无条件
 | ④ | `SlotIsEmpty(Slot)` 与 `GetSpecWithSlot(Slot)` 各遍历一次 | 两次遍历之间锁已释放，指针悬垂 |
 
 **主动技能在教程里是"隐式正确"**：它走不进 `if (IsPassiveAbility)` 的内层，只靠 `AssignSlotToAbility` 生效。逻辑没错，但没有一行注释说明，所以读起来像"主动技能没处理"。
+
+
 
 ### 68.2 重写后的七步（`My_AuraAbilitySystemComponent.cpp:481-536`）
 
@@ -10775,6 +11071,8 @@ GiveAbilityAndActivateOnce(AbilitySpec);
 
 没有它，开局被动在 `ServerEquipAbility` 第①步就被 `bCanEquip` 挡回去，**永远拖不进槽**（正是 67.8 描述的缺陷一）。
 
+
+
 ### 68.4 `FScopedAbilityListLock` 到底锁什么（★）
 
 **它不是线程锁，是"延迟增删"的 RAII 计数器。**
@@ -10836,6 +11134,8 @@ if (--AbilityScopeLockCount == 0 && (AbilityPendingAdds.Num() > 0 || AbilityPend
 **但不是"每一处遍历都必须加"**：只要循环体不可能引发增删，加了也无害、只是没必要。GAS 的惯例是"遍历就加"，因为 `EndAbility` 可重入 —— 一个回调能绕一大圈回来把能力删掉，静态看代码很难保证。
 
 **`ServerEquipAbility` 没加锁是安全的**：函数内没有"遍历 + 增删"同时发生的循环；第⑥步 `TryActivateAbility` 虽可能移除 Spec，但之后只用 `Handle` / `AbilityTag` / `Slot` 这些值，不再碰 `AbilitySpec` 指针。
+
+
 
 ### 68.5 `MarkAbilitySpecDirty`：FastArray 根本不比对字段（★★）
 
@@ -10932,6 +11232,8 @@ for (auto It = ChangedElements.CreateIterator(); It; ++It)
 1. 不崩、不报错、不打警告
 2. 单机测不出来（日常开发流程天然屏蔽）
 3. 会被后续合法操作掩盖（"有时候好有时候坏"）
+
+
 
 ### 68.8 一条可机械执行的规则
 
@@ -11037,6 +11339,8 @@ FOnGameplayEffectTagCountChanged& UAbilitySystemComponent::RegisterGameplayTagEv
 
 **一个更干脆的反证**：如果 tag 真在容器里，`MulticastActivatePassiveEffect` 这整个 RPC 就是废代码。它存在本身，就证明作者知道监听不到。
 
+
+
 ### 69.4 硬把它变成 tag 行不行？
 
 技术上可以。给每个被动 GA 配 `ActivationOwnedTags`，引擎就会自动帮你写进容器：
@@ -11099,6 +11403,8 @@ void UPassiveNiagaraComponent::ActivateIfEquipped(UAuraAbilitySystemComponent* A
 2. **开局直授的被动**压根不会收到 Multicast（见 69.7 第二条）
 
 这是标准组合：**事件管实时变化，状态快照管迟到者。** 只有事件，新玩家看不到已经生效的光环；只有状态，中途换装不会实时更新。两者缺一不可。
+
+
 
 ### 69.7 实战：特效不显示的两种原因
 
@@ -11203,6 +11509,8 @@ UE_LOG(LogTemp, Warning, TEXT("Niagara: Recv=%s Local=%s bActivate=%d"), *Abilit
 
 **它继承自 `USceneComponent`，不是 `UPrimitiveComponent`**（`DecalComponent.h:22`）——这一点后面会引出一连串后果。
 
+
+
 ### 70.2 组件的三层存在性：`Activate` 代替不了 `Spawn`
 
 | 层 | 含义 | 对应操作 |
@@ -11238,6 +11546,8 @@ USceneComponent::SetVisibility(false)          // SceneComponent.cpp:3159
 ```
 
 > ★ 想让 Decal 显示/隐藏，用 `SetVisibility(bool)`，不是 `SetActive(bool)`。
+
+
 
 ### 70.3 Actor 到底给 Component 提供了什么
 
@@ -11325,6 +11635,8 @@ void AActor::AddReferencedObjects(UObject* InThis, FReferenceCollector& Collecto
 
 网络角色也是问 Owner 要的：`ENetRole GetOwnerRole() const;`（`ActorComponent.h:590`）。组件没有 `NetOwner`、没有 `Connection`，复制走的是 Actor 的 `UActorChannel`。
 
+
+
 ### 70.4 「组件必须挂 Actor」的准确表述
 
 **技术上不成立，工程上是默认。** `RegisterComponentWithWorld` 里明确有无 Owner 的分支（`ActorComponent.cpp:1351-1364`）：
@@ -11367,6 +11679,8 @@ DamageText->RegisterComponent();
 DamageText->AttachToComponent(TargetCharacter->GetRootComponent(), FAttachmentRules::KeepRelativeTransform);
 DamageText->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);   // 借坐标后脱附
 ```
+
+
 
 ### 70.5 Decal 不能当 `RootComponent`（★ 实测踩坑）
 
@@ -11458,6 +11772,8 @@ C++ 里 grep 不到 `Execute_ShowMagicCircle`，是**蓝图调的**。
 
 细节：`ShowMagicCircle_Implementation` 顺手把 `bShowMouseCursor = false`，因为此时用"光标射线"瞄准，系统鼠标指针会干扰视觉。技能不该管鼠标指针。
 
+
+
 ### 70.8 类、CDO、实例：`TSubclassOf` 与 `TObjectPtr`
 
 | 你看到的 | 实际是什么 |
@@ -11485,6 +11801,8 @@ TObjectPtr<AMy_MagicCircle> MagicCircle;         // 存实例（实物）
 
 **只有 Class 会怎样**：每次移动/销毁都要 `GetAllActorsOfClass` 遍历全场找。
 **只有 Ptr 会怎样**：没法在编辑器里选蓝图子类，只能硬编码 `AMagicCircle::StaticClass()`。
+
+
 
 ### 70.9 `IsValid` 与裸指针的区别
 
@@ -11525,6 +11843,8 @@ void AAuraPlayerController::HideMagicCircle()
 
 补充：`IsValid` 只对 UObject 有效，普通 C++ 指针只能判空；`TObjectPtr` 的 `operator bool` 是 `explicit`，`if (x)` 可以，`bool b = x;` 编译不过。
 
+
+
 ### 70.10 `SpawnActor` 拆解 + `Location` vs `ImpactPoint`
 
 ```cpp
@@ -11550,6 +11870,8 @@ MagicCircle = GetWorld()->SpawnActor<AMy_MagicCircle>(MagicCircleClass);
 项目里用的是线检测（`GetHitResultUnderCursor` → `LineTraceSingleByChannel`），所以两者数值完全相同。教程用 `ImpactPoint` 只是语义更明确。同理 `Normal == ImpactNormal`。
 
 **一个实际影响**：`CursorTrace` 里 `if (!CursorHit.bBlockingHit) return;`（`:124`）——未命中直接 return，`CursorHit` **保留上一帧的值**。而 `UpdateMagicCircleLocation` 无条件读它，所以鼠标指向天空时魔法阵会停在最后一次命中的位置。想更严谨可以加 `&& CursorHit.bBlockingHit`。
+
+
 
 ### 70.11 PC 里 Spawn/Destroy 的好处 + `AMagicCircle` 的 Tick
 
@@ -11688,6 +12010,8 @@ BP 侧三处：
 
 `GA_ArcaneShards`：按 3 显示法阵，再按 3 应该取消（藏起法阵 + `EndAbility`）。实际表现是法阵「消失一下又出现」。教程说在 `EndAbility` 前加一个 `Delay` 就好了。
 
+
+
 ### 72.2 两条平行通道（★ 最容易搞错的地方）
 
 `AbilityInputTagPressed` 里连续两句，看着都像「通知输入」，其实是两条独立通道：
@@ -11791,6 +12115,8 @@ CachedData->GenericEvents[EventType].Delegate.Broadcast();       // 补发 :3580
 
 教程演示里大家都是快速点一下就松手，所以看起来「好了」。**这是同帧补丁，不是真修。**
 
+
+
 ### 72.9 `IsActive()` 守卫到底防什么
 
 `:168` 那个判断不能删，但影响范围比想象中窄。
@@ -11830,6 +12156,8 @@ if (bIsAuthority && !bIsLocallyControlled) return true;   // 服务器在替远�
 而且不是一次性：缓存键是 `(SpecHandle, ActivationPredictionKey)`，服务器上这个 key 一直是无效值，所以同一个 Spec **每次激活都会命中同一个脏标记**。
 
 **在单机 / 监听服务器上，删掉守卫什么都不会发生** —— 脏标记躺着但没人读。这就是它「看起来可有可无」的原因。
+
+
 
 ### 72.10 `Pressed` 与 `Released` 的 `IsActive()` 差别
 
@@ -11952,6 +12280,8 @@ void AMy_Aura_Controller::CursorTrace()
 
 > 语义保持不变：无 `bBlockingHit` 时 `ThisActor` 仍不清空，高亮会残留（教程原行为）。
 
+
+
 ### 73.4 意图 vs 现状（`bCursorHiddenByMe`）
 
 ```cpp
@@ -12041,6 +12371,8 @@ void APlayerController::SetShowMouseCursor(bool bShow)
 > 如果哪天改成「只有瞄准时才隐藏」，把 `UpdateMouseCursor(bOverEnemy)` 换成 `UpdateMouseCursor(bOverEnemy && bAiming)` 就行，一个 `&&`。
 
 ---
+
+
 
 ## 附：本次会话 C++ 改动汇总（全部在 `My_` 目录下，合规）
 
@@ -12177,6 +12509,8 @@ BP 侧待做（见 71.8）：`DA_SpellTreeInfo` 加条目、`GA_ArcaneShards` �
 
 **`Immutable` 这个名字有歧义**：它指的是「数组的成员和顺序不变」，数组里那些**组件本身**会被贴地逻辑改 transform。别读成「点位不可变」。
 
+
+
 ### 74.3 教程实现的 6 个问题
 
 #### ① 累积漂移（唯一的真 bug）
@@ -12244,6 +12578,8 @@ checkf(ImmutablePts.Num() >= NumPoints, TEXT("Attempted to access ImmutablePts o
 等级给 `NumPoints = 12`（只有 11 个点），Development 构建直接断言崩掉。
 
 **小事**：`GetComponentLocation()` 一个点调 3 次；`500.f` / `1500.f` 硬编码；`TArray<USceneComponent*>` 裸指针（UE5 建议 `TObjectPtr`）。
+
+
 
 ### 74.4 修法：三步坐标变换
 
@@ -12331,6 +12667,8 @@ OriginalOffsets.Add(ActorTM.InverseTransformVectorNoScale(WorldDelta));
 PT_0 自己算出来正好是 `(0,0,0)`，子组件的值与原逻辑完全一致。
 
 > 早期还写过 `RotateVector(OriginalOffsets[i] - PivotOffset)`，因为误以为 `PivotOffset` 恒为零而删掉了。删是对的，但**理由错了** —— 圆心偏移必须处理，只是处理位置从「减一次常量」变成了「缓存时先对齐到 PT_0」。
+
+
 
 ### 74.5 射线贴地
 
@@ -12439,6 +12777,8 @@ BP 里设的 `Sprite` 会覆盖构造函数里的默认值，想换成自己的�
 2. 保持 Pure，但在蓝图里先 `SET 变量 = 函数(...)`，循环里读变量
 
 判据：**纯节点求值次数 = 它的输出被消费的次数。**
+
+
 
 ### 74.10 逐个生成点位：`For Each Loop` 里放 `Delay` 为什么一定失败
 
@@ -12602,6 +12942,8 @@ For Each Loop (Completed) → Hide Magic Circle → Delay 0.2 → End Ability
 3. **要串行，就让每一轮成为一次独立的事件调用。**
 
 ---
+
+
 
 ### 74.11 GameplayCue 使用手册：五种类型、`Add` vs `Execute`、以及「特效为什么晚了半拍」
 
@@ -12938,6 +13280,8 @@ UE 从 4.x 起把 Object 和 Trace 的编号放进同一个 `ECC_GameTraceChanne
 删中间一条或拖动排序 → 后面全部前移，C++ 宏静默指错（不崩不报错）。
 规矩：**只往末尾追加，永远别删中间用过的。**
 
+
+
 ### 75.4 ★ 坑一：InvisibleWall 只对 Visibility 开绿灯
 
 换通道后圆环**完全不显示**了。打日志才看到：
@@ -12968,6 +13312,8 @@ UE 从 4.x 起把 Object 和 Trace 的编号放进同一个 `ECC_GameTraceChanne
 > **教训**：换通道前先查关卡里有没有「对 Visibility 特意开绿灯」的碰撞体
 > （`BlockingVolume` / `TriggerVolume` / 天空盒包围盒）。它们平时不挡 Visibility，
 > 换通道后会突然变成墙。
+
+
 
 ### 75.5 ★ 坑二：蓝图继承的 BodyInstance 是整体快照
 
@@ -13000,6 +13346,8 @@ void AEnemy_Characte::PostInitializeComponents()
 |---|---|---|
 | 构造函数 | 写进 CDO，蓝图继承时读到 | 子类快照过就失效 |
 | `PostInitializeComponents` | 实例初始化后强制覆盖 | 无 |
+
+
 
 ### 75.6 ★ 坑三：一条射线不能干两件事
 
@@ -13072,6 +13420,8 @@ UE_LOG(LogTemp, Warning, TEXT("[圆环] hit=%d actor=%s impact=%s"),
 
 **`impact.Z` 是最快的判断依据**：贴地应该在 0 附近，几百就是被顶到半空了。
 
+
+
 ### 75.8 改动汇总
 
 | 文件 | 改动 |
@@ -13098,6 +13448,8 @@ UE_LOG(LogTemp, Warning, TEXT("[圆环] hit=%d actor=%s impact=%s"),
 关卡里所有 `BlockingVolume` 也要设 Ignore（否则会挡住射线）。
 
 ## 七十六、技能描述系统：文案公式、Debuff 几率与多火球追踪点分离（★）
+
+
 
 ### 76.1 GetDescription 的三段式
 
@@ -13217,6 +13569,8 @@ FMath::RandRange(1, 100) < Ch     // 掷到 100 时，100 < 100 为假
 FMath::RandRange(0, 99) < Ch
 ```
 
+
+
 ### 76.6 多火球合并：把「同一个追踪点」拆成「各自一个」（★）
 
 **现象**：火球技能近距离 5 颗散开，远距离合成一颗。
@@ -13327,6 +13681,8 @@ X 全是 1000：`LateralAxis` 没有 X 分量，只往左右推，不会提前�
 **保留** `Error` 级的真实配置报错（InputAction 缺失、抗性类型没配、AI 半径没设）——
 只在配错时触发，有它在能救命。
 
+
+
 ### 76.10 附：构建崩成 `0xE0434352`（中文路径 + git quotePath）
 
 **现象**：Rider 构建报 `MSB3073 ... 已退出，代码为 -532462766`，代码没改却突然编不过。
@@ -13432,6 +13788,8 @@ return 100.0f + 8.0f * (Vigor + 30.0f) + 10.0f * Level;
 - 升级后 Level 变了，MaxHealth / MaxMana 不变 → 补满逻辑等不到 `PostAttributeChange(Max)`
 - 加点 Vigor / Intelligence，上限不变
 
+
+
 ### 77.4 三种 DurationPolicy 的回调触发矩阵（★）
 
 | 回调 | Instant | HasDuration | Infinite |
@@ -13464,6 +13822,8 @@ return 100.0f + 8.0f * (Vigor + 30.0f) + 10.0f * Level;
 | 监听「有 GE 生效」 | `OnGameplayEffectAppliedDelegateToSelf` |
 
 **只有 `PostAttributeChange` 能覆盖全部四种变化来源**（Instant GE / Infinite GE / 手动 Set / 客户端复制）。
+
+
 
 ### 77.5 修复：RefreshSecondaryAttributes
 
@@ -13609,8 +13969,12 @@ if (GetMana() > GetMaxMana())
 这一章不涉及 GAS 运行时，全是「怎么让编辑器好用」。项目越往后越大，
 找不到属性、改错属性会比写错逻辑更费时间。
 
+
+
 ### 78.1 Category 是树，不是标签
 
+|  |  |  |
+| --- | --- | --- |
 `Category = "A|B|C"` 会被 UE 渲染成三级嵌套：`A` 根 → `B` 子块 → `C` 孙块。
 
 技能侧一直是这个写法：
@@ -13643,6 +14007,8 @@ My_Character|Enemy|AI           1 项
 
 ### 78.2 ★ 坑一：搜索匹配「原始名」，不是显示名
 
+|  |  |
+| --- | --- |
 `Category = "My_Character|Combat"` 在面板上显示成 **My Character → Combat**
 （UE 把 `_` 换成空格显示），但**搜索框里必须打 `My_Character`（带下划线）**。
 
@@ -13660,6 +14026,8 @@ My_Character|Enemy|AI           1 项
 
 ### 78.3 ★ 坑二：组件子对象不能设 Category
 
+|  |  |
+| --- | --- |
 给 `UMy_DebuffNiagaraComponent::DebuffTag` 加 `Category = "My_Character|Debuff Niagara"`，
 Details 面板里这个分类会**重复 N+1 份**：
 
@@ -13733,6 +14101,8 @@ SpawnFireBalls()
 
 位移和爆炸时机全在 `BP_FireBall` 的两条 Timeline 里
 （`OutgoingTimeline` / `ReturningTimeline`），C++ 只负责生成和伤害参数。
+
+
 
 ### 78.7 AbilityInfo 里的 `AbilityClass` 为什么必须有
 
@@ -13866,6 +14236,8 @@ TickDispatch（帧首，收包并应用）→ Actor Tick（Timeline 写位置）
 **复制的位置在帧首落地，Timeline 在帧中写，渲染在帧尾。**
 所以本地写入永远赢——这就是为什么给 Timeline 驱动的 Actor 打开
 `bReplicateMovement` 也没用：发来的位置刚写进来就被覆盖了。
+
+
 
 ### 79.5 FireBolt 为什么只靠 `bReplicateMovement` 就够
 
@@ -14030,6 +14402,8 @@ FireBlast 这个 bug 的根源就是：教程里 `ApexLocation` 是蓝图变量�
 
 ---
 
+
+
 ## 附：本次会话 C++ 改动汇总（全部在 `My_` 目录下，合规）
 
 | 文件 | 改动 |
@@ -14078,6 +14452,8 @@ if (UAbilitySystemComponent* TargetASC = UAbilitySystemBlueprintLibrary::GetAbil
 ★ 顺带一个判断标准：**引擎 / 插件自带的函数直接用，只有教程 `Aura` 模块的类才需要在 `My_` 里重写。**
 `UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent` 是 GameplayAbilities 插件自带的，
 一度被我包装进自建库，后来全删了 —— 包装一层没有任何收益，只会让调用点变难搜。
+
+
 
 ### 80.2 死亡冲量朝哪飞：`GetActorForwardVector()` 读的是 Rotation，不是速度
 
@@ -14215,6 +14591,8 @@ if (ExplosionBase > 0.f) { ExplosionParams.BaseDamage = ExplosionBase; }
 ★ 这就是「升级只提升 overlap」疑问的答案：两条曲线都在按等级取值，
 但 `ExplosionDamage` 没配时回落成 `Damage`，**两个数字完全一样**，看起来就像爆炸没跟着升。
 
+
+
 ### 80.8 数量也随等级变：`FScalableFloat` + 线性兜底 + 上限
 
 `NumFireBalls` 从 `int32` 改成 `FScalableFloat`，另加两个字段：
@@ -14245,6 +14623,8 @@ int32 UMy_AuraFireBlast::GetNumFireBallsAtLevel(int32 Level) const
 
 ★ `GetDescription(Level)` 的 `Level` 是**假想等级**（升级菜单要预览「升到 5 级会怎样」），
 所以函数必须收参数，不能内部直接读 `GetAbilityLevel()`。
+
+
 
 ### 80.9 `FScalableFloat` 是乘法，不是覆盖（★ 最容易踩）
 
@@ -14296,6 +14676,8 @@ return Value * FoundCurve->Eval(Level);
 | 配了数量曲线但永远是 12 | `Value` 没改成 1，`Value × 曲线` 乘爆后被上限夹住 |
 
 ---
+
+
 
 ## 附：本次会话 C++ 改动汇总（全部在 `My_` 目录下，合规）
 
@@ -14384,6 +14766,8 @@ if (!HasAuthority()) return;
 
 **同一份数据，责任变了，容错空间就没了。** 这就是「同样代码，一个行一个不行」的全部原因。
 
+
+
 ### 81.5 客户端位置为什么天生滞后
 
 `AMy_FireBall::BeginPlay`：
@@ -14425,6 +14809,8 @@ UWorld::Tick
 
 ★ 玩家移动时偶尔能触发，是因为 `ReturnToActor` 位置在客户端也在变，距离曲线被扰动，
 偶尔提前跌破阈值。**这是时序噪声，不是逻辑对。**
+
+
 
 ### 81.6 关键发现：`ExecuteGameplayCueOnActor` 根本不是 local cue
 
@@ -14475,6 +14861,8 @@ void NetMulticast_InvokeGameplayCueExecuted_WithParams(...);
 **结论：`ExecuteGameplayCueOnActor` 本质就是一个 NetMulticast RPC，只是穿了 GameplayCue 的马甲。**
 它和 `MulticastPlayImpactEffects` 是同一个机制 —— 服务器判定、广播、客户端被动接收。
 所以它不会有位置滞后问题，因为它压根不让客户端做判定。
+
+
 
 ### 81.7 `net.MaxRPCPerNetUpdate` 的真实作用域
 
@@ -14682,6 +15070,8 @@ WBP_LoadSlot_0/1/2    ⟷  MVVM_LoadSlot_0/1/2（各自独立）
 **ViewModel 是一个类，可以 new 出任意多个实例**；而传统 Controller 通常和 Widget 一对一写死。
 右边那张图能画成「三个一样的齿轮」，正是因为它们是同一个类的三个实例。
 
+
+
 ### 82.7 ★★ 回写不靠绑定，靠函数调用
 
 这是最容易误解的一点。属性加点看起来「没有双向绑定怎么把值给 Model」，
@@ -14771,6 +15161,8 @@ UI 只发意图  →  服务器改数据  →  数据变化触发广播  →  UI
 原因是 **UE 的 UMG Viewmodel 插件没有 Command 机制**（不像 WPF 的 `ICommand`）。
 所以在 UE 里，MVVM 对「按钮触发逻辑」这件事零改进。
 
+
+
 ### 82.10 SendGameplayEventToActor 与事件分发
 
 ```cpp
@@ -14823,6 +15215,8 @@ magnitude 用 `SetByCaller`，标签就是该属性自己的 tag。
 1. `SendGameplayEventToActor` **不是 RPC**，谁调就在谁那边执行。
    所以必须写在 `ServerUpgradeAttribute_Implementation` 里；写在客户端只会本机分发，服务器收不到。
 2. `EventMagnitude = 1.f` 是「每次加 1 点」，不是「我总共有几点」。
+
+
 
 ### 82.11 AddToAttributePoint 改的是余额，不是属性
 
@@ -15520,6 +15914,8 @@ LoadSlot->PlayerName = "ABiao";   // 同类的 private 也可见，编译通过�
 读：.sav（磁盘） → SaveGame（对象） → SlotVM（内存） → FieldNotify → UI
 ```
 
+
+
 ### 87.2 存档状态枚举：为什么用 enum class : uint8
 
 ```cpp
@@ -15634,6 +16030,8 @@ UMy_LoadScreenSaveGame* AMyGameModeBase::GetSaveSlotData(const FString& SlotName
 
 这样调用方不用区分「有没有存档」，拿到对象就能读字段。如果改成「没存档返回 nullptr」，`LoadData` 里每个调用点都要多一层判断。
 
+
+
 ### 87.7 LoadData 的三个顺序（本轮最重要的坑）
 
 ```cpp
@@ -15684,6 +16082,8 @@ LoadScreenViewModel->LoadData();   // 必须最后
 ```
 
 `LoadData` 必须在 `BluePrintInitializeWidget` 之后，因为 `SetPlayerName` 的广播需要有接收方，而接收方（View Binding）是敲门那一步才建立的。顺序反了，广播全丢。
+
+
 
 ### 87.9 去掉硬编码：状态是唯一真相
 
@@ -16049,6 +16449,8 @@ SizeBox 被 Fill 拉满之后，自己的尺寸已经由父级决定了。它只
 
 > **在「不可配置的 Fill 层」和「你的内容」之间，插一层「可配置的定位层」。**
 
+
+
 ### 89.6 Anchors + Alignment 的定位公式
 
 ```
@@ -16078,6 +16480,8 @@ SizeBox 被 Fill 拉满之后，自己的尺寸已经由父级决定了。它只
 所以「设了 0.5 还是没居中」的常见原因就是 `Alignment` 没跟着设成 `(0.5, 0.5)`。
 
 一个容易混的地方：`Anchors` / `Alignment` 在 Details 面板里显示在 SizeBox 身上，但它们其实是 **Canvas Slot 的属性**，不是 SizeBox 自己的。证据是——把 SizeBox 拖到 Overlay 或 Vertical Box 下面，这两个属性就消失了。
+
+
 
 ### 89.7 教程的做法：在 Viewport 层约束
 
@@ -16115,6 +16519,8 @@ Widget->SetDesiredSizeInViewport(FVector2D(600.f, 300.f)); // 真正改尺寸的
 | `SetDesiredSizeInViewport` | 控件尺寸 | 控件多大 |
 
 缺了最后一行，前三个只能让一个「全屏的控件」居中——视觉上还是全屏。
+
+
 
 ### 89.8 UMG 布局面板的分类
 
@@ -16219,6 +16625,8 @@ Canvas Panel      ← 定位：整体放屏幕中间
 
 想全项目扫一遍漏网的，Content Browser 搜索框输入 `ObjectRedirector` 就能列出来。
 
+
+
 ### 89.10 顺带：RemoveFromParent
 
 `RemoveFromParent` = 把自己从父容器里摘掉。对 `AddToViewport` 加进来的 Widget 来说，就是「从屏幕上消失」。
@@ -16264,6 +16672,8 @@ Canvas Panel      ← 定位：整体放屏幕中间
 `DefaultMapName` 是在蓝图里手打的字符串，和磁盘上的文件名**没有任何命名约定**。引擎拿到 `"Aura Village"` 推不出该打开哪个 `.umap`。
 
 类比：`MapName` 是歌名，`MapAssetName` 是 MP3 文件名。用户只认歌名，播放器只认文件名。所以两个都得存。
+
+
 
 ### 90.2 Maps 表：显示名 → 关卡资产
 
@@ -16513,6 +16923,8 @@ int32 ObjectSerialNumber; // 序列号，槽位换了新对象就 +1
 
 一句话记法：**我拥有的强引用，我观察的弱引用，可能不用的软引用，要创建实例的用 TSubclassOf。**
 
+
+
 ### 91.9 项目里弱引用的实际分布
 
 全项目 `TWeakObjectPtr` 只有一处是手写的，其余都在委托和引擎内部：
@@ -16538,6 +16950,8 @@ TObjectPtr<UBehaviorTreeComponent> BehaviorTreeComponent;
 ```
 
 这些用强引用完全正确，改成弱引用反而会被 GC 提前回收。
+
+
 
 ### 91.10 你其实一直在消费弱引用
 
@@ -16698,6 +17112,8 @@ AuraGameInstance->PlayerStartTag = SaveObject->PlayerStartTag;
 
 `NewSlotButtonPressed` 里 `VM->PlayerStartTag = DefaultPlayerStartTag` 之后，第四步再从 VM 读出来抄给 GI，值完全一样，只是转了一手。教程是两次都直接问 GameMode，功能等价。统一从 VM 读的好处是：GI 的值永远来自 VM，而 VM 的来源由调用方决定（新建档来自 Default，读档来自磁盘）——一个出口，两个入口。
 
+
+
 ### 92.7 ChoosePlayerStart 的四级优先级
 
 ```cpp
@@ -16792,6 +17208,8 @@ class ACheckpoint : public APlayerStart, public ISaveInterface, public IHighligh
 
 所以必须自己写 `AMy_Checkpoint`：继承 `APlayerStart`，Cast 到 `AMyGameModeBase`，走 `IMy_PlayerInterface::Execute_SaveProgress`。
 
+
+
 ### 92.10 ViewModel 里怎么拿 GameInstance
 
 `GetGameInstance()` 是 `AActor` / `UUserWidget` / `UWorld` 的成员，**不是 `UObject` 的**。ViewModel 继承 `UMVVMViewModelBase` → `UObject`，直接调会编译报「无法解析符号」。
@@ -16875,3 +17293,233 @@ if (BestStart == nullptr)
 > **GameInstance 存「我在哪」，SaveGame 存「我到过哪」。**
 > 前者是打开后者的钥匙，所以钥匙不能锁在箱子里。
 > 出生点标记两头都要有：磁盘上是持久记录，GI 里是给 `ChoosePlayerStart` 的热缓存。
+
+---
+
+## 九十三、VM / GameInstance / SaveGame 三者的数据流（★）
+
+这一章把存档系统里三个存储的关系画成图，配代码对照。看懂两张图，整条链路就通了。
+
+### 93.1 三个存储的定位
+
+一句话：**VM 是草稿纸，GI 是钥匙，SG 是保险箱。** 草稿纸用完就扔，钥匙随身带着，东西在保险箱里。
+
+| | 全称 | 存什么 | 活多久 | 谁能读写 |
+|---|---|---|---|---|
+| **VM** | `UMy_MVVM_LoadSlot` | 界面正在显示的那份数据 | 一个关卡 | 双向：能读盘也能写盘 |
+| **GI** | `UMy_AuraGameInstance` | 只有坐标（`LoadSlotName` / `LoadSlotIndex` / `PlayerStartTag`） | 整个游戏会话 | 单向：只从 VM 拿，只给 GameMode 读 |
+| **SG** | `UMy_LoadScreenSaveGame` | 全部游戏数据 | 永久（磁盘文件） | 由 GameMode 代为读写 |
+
+三个存储的字段几乎一模一样，这不是冗余，是**同一份数据在三个不同生命周期里各存了一份**。少任何一份，对应的场景就断链。
+
+
+
+### 93.2 六条数据流
+
+<svg viewBox="0 0 680 400" width="100%" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow93" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+<rect x="40" y="70" width="170" height="250" rx="12" fill="#633806" stroke="#EF9F27" stroke-width="0.5"/>
+<text x="56" y="96" font-family="sans-serif" font-size="14" font-weight="500" fill="#FAC775">存档文件 .sav</text>
+<text x="56" y="118" font-family="sans-serif" font-size="12" fill="#EF9F27">磁盘上的持久数据</text>
+<line x1="56" y1="134" x2="194" y2="134" stroke="#EF9F27" stroke-width="0.5" opacity="0.4"/>
+<text x="56" y="158" font-family="monospace" font-size="12" fill="#FAC775">PlayerName</text>
+<text x="56" y="180" font-family="monospace" font-size="12" fill="#FAC775">PlayerStartTag</text>
+<text x="56" y="202" font-family="monospace" font-size="12" fill="#FAC775">MapName</text>
+<text x="56" y="224" font-family="monospace" font-size="12" fill="#FAC775">SlotStatus</text>
+<text x="56" y="262" font-family="sans-serif" font-size="12" fill="#EF9F27">退出游戏也不会丢</text>
+<text x="56" y="284" font-family="sans-serif" font-size="12" fill="#EF9F27">下次启动靠它恢复</text>
+<rect x="270" y="70" width="170" height="90" rx="10" fill="#0F6E56" stroke="#9FE1CB" stroke-width="0.5"/>
+<text x="286" y="94" font-family="sans-serif" font-size="14" font-weight="500" fill="#E1F5EE">SlotVM</text>
+<text x="286" y="114" font-family="sans-serif" font-size="12" fill="#9FE1CB">3 个，主菜单专用</text>
+<text x="286" y="136" font-family="sans-serif" font-size="12" fill="#5DCAA5">切关卡即销毁</text>
+<rect x="270" y="200" width="170" height="90" rx="10" fill="#085041" stroke="#5DCAA5" stroke-width="0.5"/>
+<text x="286" y="224" font-family="sans-serif" font-size="14" font-weight="500" fill="#E1F5EE">GameInstance</text>
+<text x="286" y="244" font-family="sans-serif" font-size="12" fill="#9FE1CB">全局唯一，只存坐标</text>
+<text x="286" y="266" font-family="sans-serif" font-size="12" fill="#5DCAA5">跨关卡存活</text>
+<rect x="490" y="200" width="150" height="90" rx="10" fill="#444441" stroke="#B4B2A9" stroke-width="0.5"/>
+<text x="506" y="224" font-family="sans-serif" font-size="14" font-weight="500" fill="#D3D1C7">GameMode</text>
+<text x="506" y="244" font-family="sans-serif" font-size="12" fill="#B4B2A9">每关卡一个</text>
+<text x="506" y="266" font-family="sans-serif" font-size="12" fill="#888780">搬运 + 决策</text>
+<rect x="490" y="320" width="150" height="56" rx="10" fill="#2C2C2A" stroke="#888780" stroke-width="0.5"/>
+<text x="565" y="340" font-family="sans-serif" font-size="13" font-weight="500" fill="#D3D1C7" text-anchor="middle" dominant-baseline="central">PlayerStart</text>
+<text x="565" y="358" font-family="sans-serif" font-size="12" fill="#888780" text-anchor="middle" dominant-baseline="central">角色在这里生成</text>
+<path d="M214 92 L262 92" fill="none" stroke="#EF9F27" stroke-width="1.5" marker-end="url(#arrow93)"/>
+<text x="238" y="80" font-family="sans-serif" font-size="12" fill="#FAC775" text-anchor="middle">①</text>
+<path d="M262 130 L214 130" fill="none" stroke="#EF9F27" stroke-width="1.5" marker-end="url(#arrow93)"/>
+<text x="238" y="122" font-family="sans-serif" font-size="12" fill="#FAC775" text-anchor="middle">②</text>
+<path d="M355 164 L355 196" fill="none" stroke="#9FE1CB" stroke-width="1.5" marker-end="url(#arrow93)"/>
+<text x="366" y="182" font-family="sans-serif" font-size="12" fill="#9FE1CB" text-anchor="middle">③</text>
+<path d="M444 245 L486 245" fill="none" stroke="#9FE1CB" stroke-width="1.5" marker-end="url(#arrow93)"/>
+<text x="465" y="235" font-family="sans-serif" font-size="12" fill="#9FE1CB" text-anchor="middle">④</text>
+<path d="M565 294 L565 316" fill="none" stroke="#B4B2A9" stroke-width="1.5" marker-end="url(#arrow93)"/>
+<text x="576" y="308" font-family="sans-serif" font-size="12" fill="#B4B2A9" text-anchor="middle">⑤</text>
+<path d="M266 245 L214 245" fill="none" stroke="#EF9F27" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow93)"/>
+<text x="238" y="235" font-family="sans-serif" font-size="12" fill="#EF9F27" text-anchor="middle">⑥</text>
+</svg>
+
+六条边对应的代码：
+
+| 边 | 时机 | 函数 | 做什么 |
+|---|---|---|---|
+| ① | 主菜单 HUD `BeginPlay` | `LoadData()` | 读磁盘 → 填 VM 的三个字段 |
+| ② | 新建存档 | `SaveSlotData()` | VM → SaveGame 对象 → `SaveGameToSlot` |
+| ③ | 点 Play | `PlayButtonPressed()` | VM 的坐标 → GI 的三个字段 |
+| ④ | 进关卡、`RestartPlayer` | `ChoosePlayerStart()` | 读 GI 的 Tag → 挑 PlayerStart |
+| ⑤ | 引擎内部 | `SpawnDefaultPawnAtTransform` | 在选中点生成角色 |
+| ⑥ | 碰存档点 | `SaveInGameProgressData()` | 用 GI 坐标读盘 → 改字段 → 写盘 + 回填 GI |
+
+① 到 ⑤ 已经在代码里跑通，⑥ 属于「游戏内存档」那条链，需要 `IMy_PlayerInterface::SaveProgress` + `AMy_Checkpoint` 配合。
+
+### 93.3 三个关键性质
+
+**① 只有 VM 是双向的。** 它既能从磁盘读（①），也能往磁盘写（②），因为它是「编辑中的那份草稿」。GI 只有入（③）和出（④），它不直接碰磁盘。
+
+**② 磁盘是唯一的真相源。** VM 和 GI 都是它的副本：
+
+- VM 的副本 = 「界面上正在显示的那份」，切关卡就没了
+- GI 的副本 = 「我现在在用哪把钥匙」，退出游戏就没了
+
+**③ ⑥ 这条边同时做两件事，别搞混：**
+
+```cpp
+GI->PlayerStartTag = SaveObject->PlayerStartTag;                                    // 回填 GI（给死亡重生用）
+UGameplayStatics::SaveGameToSlot(SaveObject, GI->LoadSlotName, GI->LoadSlotIndex);   // 写盘（给退出再进用）
+```
+
+写盘那行保证「退出游戏再进，还在 CP2」；回填那行保证「被 Boss 打死重开，也在 CP2」。少任何一行都会出问题，但表现不同（见 93.6～93.9）。
+
+### 93.4 生命周期：谁活多久
+
+```
+启动游戏 ──────────────────────────────────────────── 退出游戏
+  │                                                      │
+  │  GI 诞生 ───────────────────────────────────────── GI 销毁
+  │
+  │  主菜单关卡        │  游戏关卡           │  回主菜单
+  │  VM 诞生 → VM 销毁 │  新 VM → 销毁       │  新 VM
+  │
+  │  .sav ──────────────────────────────────────────── 一直在
+```
+
+- **VM 短命** → 只能当「当前界面的临时状态」，不能指望它跨关卡
+- **GI 会话级** → 能跨关卡，但退出就没了，所以不能当存储
+- **.sav 永久** → 唯一能跨「一次游戏运行」的东西
+
+### 93.5 判断口诀：这个值需要活多久
+
+写代码时问自己一句：
+
+| 需要活到 | 放哪 |
+|---|---|
+| 这个界面关掉 | 局部变量 |
+| 这个关卡结束 | VM / GameMode 成员 |
+| 下次进关卡（死亡重生） | **GI** |
+| 下次启动游戏 | **SaveGame + 磁盘** |
+
+`PlayerStartTag` 同时需要「死亡重生」和「下次启动」两种，所以它**两处都要存**——这就是为什么在 VM、SG、GI 三个地方都看到了它，不是重复，是三个不同的生命周期各要一份。
+
+
+
+### 93.6 写盘与回填：一条边喂两个消费者
+
+<svg viewBox="0 0 680 410" width="100%" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<marker id="arrow93b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+<rect x="250" y="40" width="180" height="44" rx="10" fill="#444441" stroke="#B4B2A9" stroke-width="0.5"/>
+<text x="340" y="62" font-family="sans-serif" font-size="13" font-weight="500" fill="#D3D1C7" text-anchor="middle" dominant-baseline="central">玩家碰到 CP2 存档点</text>
+<rect x="100" y="130" width="180" height="56" rx="10" fill="#633806" stroke="#EF9F27" stroke-width="0.5"/>
+<text x="190" y="150" font-family="sans-serif" font-size="13" font-weight="500" fill="#FAC775" text-anchor="middle" dominant-baseline="central">写盘 SaveGameToSlot</text>
+<text x="190" y="170" font-family="sans-serif" font-size="12" fill="#EF9F27" text-anchor="middle" dominant-baseline="central">文件里变成 CP2</text>
+<rect x="400" y="130" width="180" height="56" rx="10" fill="#085041" stroke="#5DCAA5" stroke-width="0.5"/>
+<text x="490" y="150" font-family="sans-serif" font-size="13" font-weight="500" fill="#9FE1CB" text-anchor="middle" dominant-baseline="central">回填 GI 的 Tag</text>
+<text x="490" y="170" font-family="sans-serif" font-size="12" fill="#5DCAA5" text-anchor="middle" dominant-baseline="central">内存里变成 CP2</text>
+<rect x="100" y="240" width="180" height="56" rx="10" fill="#412402" stroke="#BA7517" stroke-width="0.5"/>
+<text x="190" y="260" font-family="sans-serif" font-size="13" font-weight="500" fill="#FAC775" text-anchor="middle" dominant-baseline="central">退出游戏再进</text>
+<text x="190" y="280" font-family="sans-serif" font-size="12" fill="#EF9F27" text-anchor="middle" dominant-baseline="central">走主菜单读盘</text>
+<rect x="400" y="240" width="180" height="56" rx="10" fill="#04342C" stroke="#1D9E75" stroke-width="0.5"/>
+<text x="490" y="260" font-family="sans-serif" font-size="13" font-weight="500" fill="#9FE1CB" text-anchor="middle" dominant-baseline="central">被怪打死重生</text>
+<text x="490" y="280" font-family="sans-serif" font-size="12" fill="#5DCAA5" text-anchor="middle" dominant-baseline="central">不走主菜单</text>
+<rect x="250" y="340" width="180" height="44" rx="10" fill="#2C2C2A" stroke="#888780" stroke-width="0.5"/>
+<text x="340" y="362" font-family="sans-serif" font-size="13" font-weight="500" fill="#D3D1C7" text-anchor="middle" dominant-baseline="central">两种情况下都生在 CP2</text>
+<path d="M340 84 C340 110 190 104 190 126" fill="none" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow93b)"/>
+<path d="M340 84 C340 110 490 104 490 126" fill="none" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow93b)"/>
+<path d="M190 186 L190 236" fill="none" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow93b)"/>
+<path d="M490 186 L490 236" fill="none" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow93b)"/>
+<path d="M190 296 C190 322 340 312 340 336" fill="none" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow93b)"/>
+<path d="M490 296 C490 322 340 312 340 336" fill="none" stroke="#888780" stroke-width="1.5" marker-end="url(#arrow93b)"/>
+</svg>
+
+关键在于：**这是两条完全不同的路。**
+
+- **退出再进**要经过主菜单，主菜单 `LoadData` 会读盘，所以它能拿到最新数据
+- **死亡重生不经过主菜单**，`PlayerDied` 直接 `OpenLevel`，没有读盘这一步，只能靠 GI
+
+### 93.7 正确情况的时间线
+
+```
+10:00  主菜单选档 → PlayButtonPressed → GI.PlayerStartTag = "CP1"
+       ↓ OpenLevel
+10:30  玩家走到 CP2，碰到存档点
+       SaveProgress("CP2")：
+         SaveObject = RetrieveInGameSaveData();    // 读盘，拿到一份内存拷贝
+         SaveObject->PlayerStartTag = "CP2";       // 改拷贝
+         SaveInGameProgressData(SaveObject):
+           ├─ GI.PlayerStartTag = "CP2";           // 回填
+           └─ SaveGameToSlot(SaveObject, ...);     // 写盘
+10:31  被 Boss 打死
+       PlayerDied → OpenLevel（不经过主菜单、不读盘）
+       ChoosePlayerStart 读 GI = "CP2" → 生在 CP2 ✓
+```
+
+`SaveObject` 是 `RetrieveInGameSaveData()` 刚读出来的**一份内存拷贝**，和磁盘文件、和 GI 都没有连接。改它不会自动同步到任何地方，所以两个同步动作都得手写。
+
+### 93.8 反例 A：只写盘，不写回填
+
+```cpp
+// 删掉这行：GI->PlayerStartTag = SaveObject->PlayerStartTag;
+UGameplayStatics::SaveGameToSlot(SaveObject, ...);   // 只写盘
+```
+
+```
+10:31  被 Boss 打死 → GI 里还是 10:00 写进去的 "CP1"
+       ChoosePlayerStart 读 GI = "CP1" → 生在 CP1 ✗
+       玩家：我明明在 CP2 存的档，怎么回到起点了？
+```
+
+但这时候**退出游戏再进反而是对的**，因为主菜单 `LoadData` 会从磁盘读到 `"CP2"`，再经 VM 灌进 GI。
+
+**表现特征：退出重进正常，一死就回到很早的点。** 这个 bug 最迷惑人，因为它一半对一半错。
+
+### 93.9 反例 B：只回填，不写盘
+
+```cpp
+GI->PlayerStartTag = SaveObject->PlayerStartTag;   // 只回填
+// 删掉 SaveGameToSlot
+```
+
+```
+10:31  被 Boss 打死 → GI = "CP2" → 生在 CP2 ✓
+       但磁盘上还是 "CP1"
+11:00  退出游戏 → GI 销毁
+11:01  重新启动 → 主菜单 LoadData 读到 "CP1" → 生在 CP1 ✗
+       玩家：我明明存过 CP2，进度全没了
+```
+
+**表现特征：这一局内一切正常，一退出游戏就丢进度。** 这种更糟，因为玩家可能玩两小时才发现。
+
+### 93.10 对照表与一句话
+
+| 场景 | 数据从哪来 | 依赖写盘 | 依赖回填 |
+|---|---|---|---|
+| 退出游戏 → 重新启动 → 点 Play | 磁盘 → VM → GI | **必须** | 不需要 |
+| 被怪打死 → 重开当前关卡 | 只有 GI | 不需要 | **必须** |
+
+> **写盘管「跨进程」，回填管「跨关卡」。**
+> 退出游戏是进程结束，GI 全丢，只能靠磁盘；死亡重生是关卡重建，进程还在，GI 还活着——但它里面得是最新值。
