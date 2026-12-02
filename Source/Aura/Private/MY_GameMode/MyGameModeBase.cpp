@@ -42,6 +42,28 @@ UMy_LoadScreenSaveGame* AMyGameModeBase::GetSaveSlotData(const FString& SlotName
 	return Cast<UMy_LoadScreenSaveGame>(SaveGameObject);
 }
 
+UMy_LoadScreenSaveGame* AMyGameModeBase::RetrieveInGameSaveData()
+{
+	const UMy_AuraGameInstance* MyGameInstance = Cast<UMy_AuraGameInstance>(GetGameInstance());
+	/* 没选档就进关卡（比如直接在编辑器里 Play），GI 里没槽位名，读不到东西 */
+	if (!MyGameInstance || MyGameInstance->LoadSlotName.IsEmpty()) return nullptr;
+
+	return GetSaveSlotData(MyGameInstance->LoadSlotName, MyGameInstance->LoadSlotIndex);
+}
+
+void AMyGameModeBase::SaveInGameProgressData(UMy_LoadScreenSaveGame* SaveObject)
+{
+	if (!IsValid(SaveObject)) return;
+
+	UMy_AuraGameInstance* MyGameInstance = Cast<UMy_AuraGameInstance>(GetGameInstance());
+	if (!MyGameInstance || MyGameInstance->LoadSlotName.IsEmpty()) return;
+
+	/* 关键一步：写盘只解决「退出再进」，死亡重生在同一进程内，读的是 GI */
+	MyGameInstance->PlayerStartTag = SaveObject->PlayerStartTag;
+
+	UGameplayStatics::SaveGameToSlot(SaveObject, MyGameInstance->LoadSlotName, MyGameInstance->LoadSlotIndex);
+}
+
 void AMyGameModeBase::DeleteSlot(const FString& SlotName, int32 SlotIndex)
 {
 	/* DeleteGameInSlot 文件不存在时本来就返回 false，这里判断一下让意图更明确 */

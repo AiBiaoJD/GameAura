@@ -9,7 +9,10 @@
 #include "Aura/Public/My_AbilitySystem/Data/My_LevelUpInfo.h"
 #include "My_Controler/My_AuraPlayerState.h"
 #include "My_Controler/My_Aura_Controller.h"
+#include "My_GameMode/MyGameModeBase.h"
+#include "My_GameMode/My_LoadScreenSaveGame.h"
 #include "My_UI/HUD/My_AuraHUD.h"
+#include "Kismet/GameplayStatics.h"
 
 
 AAura_Character::AAura_Character()
@@ -165,6 +168,20 @@ void AAura_Character::HideMagicCircle_Implementation()
 	{
 		AuraPC->HideMagicCircle();
 	}
+}
+
+void AAura_Character::SaveProgress_Implementation(const FName& CheckpointTag)
+{
+	AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
+	if (!MyGameMode) return;
+
+	UMy_LoadScreenSaveGame* SaveData = MyGameMode->RetrieveInGameSaveData();
+	if (!SaveData) return;
+
+	/* 只记出生点标记：属性 / 等级 / 技能的恢复属于另一条链，等 LoadProgress 补上再往这里加 */
+	SaveData->PlayerStartTag = CheckpointTag;
+
+	MyGameMode->SaveInGameProgressData(SaveData);
 }
 
 void AAura_Character::MulticastLevelUpNiagaraFun_Implementation() const

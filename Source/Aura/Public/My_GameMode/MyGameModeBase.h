@@ -36,6 +36,13 @@ public:
 	/* 读档：有文件就读出来，没有就返回一个空的 SaveGame 对象（状态 Vacant） */
 	UMy_LoadScreenSaveGame* GetSaveSlotData(const FString& SlotName, int32 SlotIndex) const ;
 
+	/* 游戏内读档：按 GameInstance 里记的槽位从磁盘取当前存档，没选档时返回 nullptr */
+	UMy_LoadScreenSaveGame* RetrieveInGameSaveData();
+
+	/* 游戏内写档：写回磁盘，同时把出生点标记同步进 GameInstance */
+	/* 死亡重生不经过主菜单，拿不到新的标记，只能靠 GameInstance 记住 */
+	void SaveInGameProgressData(UMy_LoadScreenSaveGame* SaveObject);
+
 	/* 删除某个槽位的存档文件，文件不存在时静默返回 */
 	static void DeleteSlot(const FString& SlotName, int32 SlotIndex);
 
