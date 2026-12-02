@@ -17523,3 +17523,765 @@ GI->PlayerStartTag = SaveObject->PlayerStartTag;   // 只回填
 
 > **写盘管「跨进程」，回填管「跨关卡」。**
 > 退出游戏是进程结束，GI 全丢，只能靠磁盘；死亡重生是关卡重建，进程还在，GI 还活着——但它里面得是最新值。
+
+## 九十四、存档点 Checkpoint：从踩进球到写盘（★）
+
+这一章把 `AMy_CheckPoint` 的整条链路拆开：为什么继承 `APlayerStart`、组件怎么装配、为什么要「先读再改再写」。
+
+### 94.1 为什么继承 APlayerStart
+
+`ChoosePlayerStart_Implementation` 里是这样捞出生点的：
+
+```cpp
+TArray<AActor*> FoundActors;
+UGameplayStatics::GetAllActorsOfClass(this, APlayerStart::StaticClass(), FoundActors);
+```
+
+它按 `APlayerStart` 类型捞，所以**存档点只要继承 `APlayerStart`，它本身就是合法的出生点**，不用在旁边再摆一个 `PlayerStart` 跟它对位。
+
+顺带白拿一个成员：`PlayerStartTag` 是 `APlayerStart` 自带的，正好用来当存档点的唯一标识。不用自己再声明一个 `FName`。
+
+### 94.2 组件装配：构造期和运行期是两套 API
+
+```cpp
+CheckpointMesh = CreateDefaultSubobject<UStaticMeshComponent>("CheckpointMesh");
+CheckpointMesh->SetupAttachment(GetRootComponent());
+CheckpointMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+
+Sphere = CreateDefaultSubobject<USphereComponent>("Sphere");
+Sphere->SetupAttachment(CheckpointMesh);
+```
+
+`CreateDefaultSubobject` 只在构造函数里能调，意思是「给这个 Actor 装配一个生来就有的零件」。
+
+| 做的事 | 构造期 | 运行期 |
+|---|---|---|
+| 创建对象 | `CreateDefaultSubobject` | `NewObject` |
+| 挂载 | `SetupAttachment` | `AttachToComponent` |
+| 改碰撞 | `SetCollisionEnabled` 直接设 | `SetCollisionProfileName` + 刷新 |
+
+在构造函数里调运行期那套，轻则无效重则崩，因为那时组件还没注册。
+
+注意 `Sphere->SetupAttachment(CheckpointMesh)` 挂的是**网格**而不是根组件。这样蓝图里缩放网格，球会跟着变大，不用两处分别调。
+
+### 94.3 为什么不用 TSubclassOf
+
+这是两类东西，区别只在**什么时候产生实例**：
+
+| | `CreateDefaultSubobject` | `TSubclassOf<T>` |
+|---|---|---|
+| 时机 | 构造期，Actor 一出生就有 | 运行期，等某一步才生成 |
+| 用途 | 这个 Actor 的**组成部分** | 一个**外部对象**的类 |
+| 场景 | 网格、碰撞球、弹簧臂、相机 | `SpawnActor`、`GiveAbility`、`CreateWidget` |
+
+组件是「生来就带着的部件」，不是出门再买的东西。而且 `CreateDefaultSubobject` 建出来的对象会成为 CDO 的一部分，蓝图子类继承时自动复制一份，不用在蓝图里手动添加。
+
+项目里 `TSubclassOf` 的用法全都在「等一个实例」：
+
+```cpp
+TSubclassOf<UMy_LoadScreenSaveGame> LoadScreenSaveGameClass;  // 等 CreateSaveGameObject
+TSubclassOf<UGameplayAbility> StartupAbility;                 // 等 GiveAbility
+TSubclassOf<UUserWidget> WidgetClass;                         // 等 CreateWidget
+```
+
+### 94.4 UPROPERTY 的三个修饰符
+
+```cpp
+UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Checkpoint")
+TObjectPtr<UStaticMeshComponent> CheckpointMesh;
+```
+
+| 修饰符 | 含义 |
+|---|---|
+| `UPROPERTY()` | 进反射系统：GC 认它、编辑器序列化它、蓝图看得到它 |
+| `VisibleAnywhere` | 细节面板里能看到，但**不能替换成别的组件** |
+| `BlueprintReadOnly` | 蓝图能读指针，不能重新赋值 |
+
+限制是有意的：如果蓝图能把 `CheckpointMesh` 重新指到另一个组件上，构造里写的挂载和碰撞设置就全失效了。**换模型要换 StaticMesh 资产，不是换组件。**
+
+### 94.5 碰撞：一个当实体，一个当触发器
+
+```cpp
+// 网格：实体
+CheckpointMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+CheckpointMesh->SetCollisionResponseToAllChannels(ECR_Block);
+
+// 球：只做触发
+Sphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+Sphere->SetCollisionResponseToAllChannels(ECR_Ignore);
+Sphere->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+```
+
+球先全 `Ignore`，再单独把 `ECC_Pawn` 设成 `Overlap`。这样子弹（Projectile 通道）、地形查询都不会误触发。
+
+但敌人也是 `Pawn`，光靠碰撞分不开人和鬼，所以还要在回调里过滤：
+
+```cpp
+if (!IsValid(OtherActor) || !OtherActor->Implements<UMy_PlayerInterface>()) return;
+```
+
+### 94.6 触发链路的四步
+
+```text
+玩家胶囊 Overlap 到 Sphere
+  └─ OnSphereOverlap
+      ├─ ① Implements<UMy_PlayerInterface> 过滤，敌人踩进来直接 return
+      ├─ ② bReached = true
+      ├─ ③ Execute_SaveProgress(OtherActor, PlayerStartTag)
+      │      └─ 玩家那边：读档 → 改 PlayerStartTag → 写盘 + 回填 GI
+      └─ ④ HandleGlowEffects()
+             ├─ 关掉 Sphere 碰撞，避免站着不动反复存档
+             ├─ 换动态材质
+             └─ CheckpointReached(MID)   ← BlueprintImplementableEvent，表现交给蓝图
+```
+
+`bReached` 标了 `SaveGame`，但**要真的被序列化，得走 `ISaveInterface` + `SaveWorldState`/`LoadWorldState`**。项目里还没有 My_ 版的这套接口，所以读档后存档点会变回未点亮。功能不影响（再踩一次就重存），只是视觉上没记住。
+
+### 94.7 读—改—写：为什么必须 RetrieveInGameSaveData
+
+```cpp
+UMy_LoadScreenSaveGame* SaveData = MyGameMode->RetrieveInGameSaveData();
+if (!SaveData) return;
+SaveData->PlayerStartTag = CheckpointTag;
+MyGameMode->SaveInGameProgressData(SaveData);
+```
+
+**内存里没有常驻的存档对象。** 主菜单新建存档时那个 `LoadScreenSaveGame` 指针，写完盘就没人引用了，下一次 GC 就回收。磁盘上留下的是 `.sav`，内存里什么都没剩。GI 里只有 `LoadSlotName` / `LoadSlotIndex` 两个坐标，只告诉 GameMode 该找哪个文件，不告诉它文件里有什么。
+
+所以省掉「读」会出大事：
+
+```cpp
+auto* SaveData = NewObject<UMy_LoadScreenSaveGame>();  // 全是默认值
+SaveData->PlayerStartTag = CheckpointTag;
+SaveGameToSlot(SaveData, ...);                         // 整个文件被覆盖
+```
+
+`PlayerName` 变 `"Default Name"`、`MapName` 变空、`SlotStatus` 变回 `Vacant`——**玩家的整个存档被一个空档覆盖掉**。
+
+`RetrieveInGameSaveData()` 内部就一句：
+
+```cpp
+return GetSaveSlotData(MyGameInstance->LoadSlotName, MyGameInstance->LoadSlotIndex);
+```
+
+而 `GetSaveSlotData` 就是 `LoadGameFromSlot`，把 `.sav` 反序列化成一个新对象。**读出来的对象才带着原有数据，你只需要覆盖那一两个字段。**
+
+不把存档对象缓存在 GI 里的理由有两条：
+
+1. 内存和磁盘容易不一致。改了字段忘了写盘，内存里就留着一份「看起来已经保存」的假数据，调试时极难排查
+2. 没必要。几个字符串和整数，读写开销可以忽略。「磁盘是唯一事实来源」这条原则更值钱
+
+### 94.8 写盘 + 回填：一个函数干两件事
+
+```cpp
+void AMyGameModeBase::SaveInGameProgressData(UMy_LoadScreenSaveGame* SaveObject)
+{
+	if (!IsValid(SaveObject)) return;
+	UMy_AuraGameInstance* MyGameInstance = Cast<UMy_AuraGameInstance>(GetGameInstance());
+	if (!MyGameInstance || MyGameInstance->LoadSlotName.IsEmpty()) return;
+
+	MyGameInstance->PlayerStartTag = SaveObject->PlayerStartTag;   // ← 回填
+	UGameplayStatics::SaveGameToSlot(SaveObject, MyGameInstance->LoadSlotName, MyGameInstance->LoadSlotIndex);
+}
+```
+
+顺序上先回填再写盘，但两件事互不依赖，谁先谁后都对。真正要记的是它们的**分工**：
+
+> **写盘管「跨进程」，回填管「跨关卡」。**
+
+退出游戏是进程结束，GI 全丢，只能靠磁盘；死亡重生是关卡重建，进程还在、GI 还活着，但它里面得是最新值。
+
+### 94.9 蓝图侧配置清单
+
+| 要配的 | 说明 |
+|---|---|
+| `Sphere` 的 `Sphere Radius` | 组件默认半径是 0，**不调大永远触发不了** |
+| `PlayerStartTag` | 填唯一名字，如 `Checkpoint_01`。留空写进存档的是 `None`，重生退回 `DefaultPlayerStartTag` |
+| `CheckpointReached` | 接材质发光 / 音效 / 粒子 |
+| `CheckpointMesh` 的 StaticMesh | 雕像、篝火都行，碰撞已经全 Block |
+
+### 94.10 三个还没补的缺口
+
+| 缺口 | 后果 | 补法 |
+|---|---|---|
+| `SaveProgress` 只存 `PlayerStartTag` | 等级 / XP / 属性点 / 四维属性 / 已学技能都没进档 | 加字段 + `PossessedBy` 里 `LoadProgress` |
+| `PlayerDied()` 没写 | 死亡后不会重开关卡，重生流程不完整 | `OpenLevel` 重开当前地图 |
+| `bReached` 不持久化 | 读档后存档点变回未点亮 | 走 `ISaveInterface` + `SaveWorldState`/`LoadWorldState` |
+
+第二条特别注意：**存了不读等于空壳。** 只写字段不进 `LoadProgress`，存档里躺着一堆没人用的数据。
+
+
+
+## 九十五、接口调用：Execute_SaveProgress 到底做了什么（★）
+
+### 95.1 直接 Cast 也能跑
+
+```cpp
+if (AAura_Character* Player = Cast<AAura_Character>(OtherActor))
+{
+	Player->SaveProgress(PlayerStartTag);
+}
+```
+
+能编译、能跑。但有三笔账。
+
+### 95.2 三个代价
+
+**① 编译依赖。** 存档点只需要「调一个函数」，却得把 `Aura_Character.h` 整个 include 进来。那个头文件又 include 了 `MyCharacter_Base.h`、Niagara、Camera、SpringArm、`My_PlayerInterface.h`……以后改角色的任何一行，存档点跟着重编。两个本来互不认识的类，被编译依赖绑在一起。
+
+**② 多态断了。** 现在只有一个玩家类没问题，但项目里已经有 `Enemy_Characte` 了。以后出现换职业、召唤物、多人模式下别人的角色，每个都得在 Checkpoint 里加一个 `Cast` 分支。接口只要求「你能存档」，加多少实现类都不用改 Checkpoint。
+
+**③ 蓝图覆盖失效（最关键）。** `SaveProgress` 是 `BlueprintNativeEvent`，在 `BP_AuraCharacter` 里重写它（加音效、弹提示）之后：
+
+| 调用方式 | 实际执行 |
+|---|---|
+| `Player->SaveProgress(Tag)` | `SaveProgress()` → `_Implementation()`，**蓝图被跳过** |
+| `Execute_SaveProgress(O, Tag)` | `FindFunction` → 找到蓝图版本 → **C++ 被跳过** |
+
+用 Cast 你会悄悄丢掉蓝图扩展能力，而且不报错、不崩溃，只是「我明明在蓝图里写了怎么没生效」。这种 bug 最难查。
+
+### 95.3 Execute_ 不是「跳转」，是「在谁身上执行」
+
+C++ 的多态要求「基类指针指向派生对象」，但 UE 的接口**不是真正的基类**，不跟对象共享内存布局，所以写不出 `OtherActor->SaveProgress(Tag)`。
+
+UHT 的解法是给每个接口函数生成一个静态分发函数，把「在谁身上执行」当第一个参数：
+
+```cpp
+static void Execute_SaveProgress(UObject* O, const FName& CheckpointTag);
+```
+
+这行代码读作：**「在 `OtherActor` 这个对象上，执行它的 `SaveProgress`。」**
+
+`Implements<>` 是在问「你有没有这个能力」，`Execute_` 是在用这个能力。**「跳到具体实现类」本来就是接口的应有之义**——接口只声明能力，实现永远在具体类里。
+
+顺带一句：`Implements<>` 比 `Cast` 快不了多少，别当性能优化手段。它换来的是解耦 + 蓝图可覆盖，就这两点。
+
+### 95.4 覆盖是「替换」，不是「叠加」
+
+UHT 给 C++ 类生成的转发函数长这样（在 `.gen.cpp` 里，你看不到）：
+
+```cpp
+void AAura_Character::SaveProgress(const FName& CheckpointTag)
+{
+	SaveProgress_Implementation(CheckpointTag);   // 直接转发，中间没有「查蓝图」这一步
+}
+```
+
+`Execute_` 内部走 `ProcessEvent`，而 `ProcessEvent` 是**按对象实际类型**查函数表。`BP_AuraCharacter` 重写之后，它 UClass 里那个叫 `SaveProgress` 的 UFunction 指向的就是蓝图字节码，`FindFunction` 自然找到这个。
+
+**最容易翻车的写法：**
+
+```text
+Event SaveProgress (蓝图重写)
+  ├─ PlaySound2D("已保存")     ← 表现
+  └─ (没有 Parent: SaveProgress 节点)   ← C++ 存档逻辑整个没了
+```
+
+结果是音效响了、提示弹了，`PlayerStartTag` 根本没写进存档，玩家死了还从老地方复活，而且不报错不崩溃。
+
+**更稳的模式：逻辑留 C++，表现拆出去。**
+
+```cpp
+void AAura_Character::SaveProgress_Implementation(const FName& CheckpointTag)
+{
+	// ... 写存档
+	OnProgressSaved();     // BlueprintImplementableEvent，蓝图只负责表现
+}
+```
+
+`BlueprintImplementableEvent` 没有 C++ 实现，蓝图**不可能**把它「覆盖掉」，也就不存在「谁盖谁」的问题。Checkpoint 里的 `CheckpointReached` 用的就是这个模式。
+
+### 95.5 为什么数据由玩家提供，不由 GameMode 代取
+
+假设真在 GameMode 里写：
+
+```cpp
+auto* PS  = PlayerActor->GetPlayerState<AMy_AuraPlayerState>();
+auto* ASC = PlayerActor->FindComponentByClass<UMy_AuraAbilitySystemComponent>();
+auto* AS  = Cast<UMy_AuraAttributeSet>(ASC->GetAttributeSet());
+
+SaveData->PlayerLevel = PS->GetPlayerLevel();
+SaveData->Strength    = AS->GetStrengthAttribute().GetNumericValue(AS);
+```
+
+三个问题立刻出现：
+
+1. **GameMode 被迫依赖所有玩家相关的类**，改任何一个都要重编它
+2. **每加一个存档字段就要改 GameMode**
+3. **多人模式下会变成灾难**，N 个玩家的数据全靠 Cast 硬取，逻辑全挤在一个函数里
+
+玩家自己写就是「自己身上的东西伸手就够」。
+
+### 95.6 三层分工
+
+| 角色 | 知道什么 | 负责什么 |
+|---|---|---|
+| `AMy_CheckPoint` | 谁踩了我、我的 Tag | **触发** |
+| `AAura_Character` | 我现在的等级、属性、技能、位置 | **提供数据** |
+| `AMyGameModeBase` | 存到哪个文件、怎么序列化 | **落盘** |
+
+一句话：**GameMode 是仓库管理员，不是你的体检医生。** 它知道东西该放进哪个柜子，但不知道你身上有哪些指标。
+
+这也是 `SaveProgress` 放在 `IMy_PlayerInterface` 而不是 GameMode 的原因——它描述的是「**玩家能存档**」这个能力。
+
+### 95.7 判断标准
+
+| 情况 | 用什么 |
+|---|---|
+| 全局唯一、类型确定、不打算多态 | **Cast 到具体类** |
+| 可能有多种实现，我只关心「能不能做这件事」 | **接口** |
+
+```cpp
+// GameMode 全局就一个，Cast 完全合理
+AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
+
+// 玩家角色可能多种、要支持蓝图扩展，走接口
+IMy_PlayerInterface::Execute_SaveProgress(OtherActor, PlayerStartTag);
+```
+
+
+
+## 九十六、FObjectInitializer 与组件替换（★）
+
+### 96.1 根本原因：UObject 不能用普通 new
+
+如果 UE 对象就是普通 C++ 对象，构造函数爱怎么定义就怎么定义。但 UObject 还得维护：它属于谁（`Outer`）、是哪个 CDO 的副本、有哪些默认子对象、这次要不要建、GC 和反射里怎么登记。
+
+这些信息**在构造函数体开始执行之前就必须确定**。而父类构造先于子类构造体执行，所以只能靠参数传进去，没法用成员变量。
+
+### 96.2 三个用途
+
+| 用途 | 说明 |
+|---|---|
+| 上下文 | 正在构造谁、`Outer` 是谁、是不是 CDO |
+| **子对象替换** | `SetDefaultSubobjectClass` 改哪几个默认子对象要换成子类 |
+| 跳过 | `DoNotCreateDefaultSubobject` 让某些子对象这次不建 |
+
+`CreateDefaultSubobject` 内部就是从线程局部的构造栈顶取当前 initializer：
+
+```cpp
+FObjectInitializer* CurrentInitializer = FUObjectThreadContext::Get().TopInitializer();
+// 查替换表：这个名字有没有被 SetDefaultSubobjectClass 改过
+// 有 → 用替换后的类；没有 → 用 ReturnType
+```
+
+引擎每创建一个对象就压栈，构造结束弹出。所以 `AAura_Character()` 那种无参构造也能正常工作——默认参数取到的就是栈顶这份。
+
+### 96.3 构造顺序：从里往外
+
+```cpp
+AMy_CheckPoint::AMy_CheckPoint(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)     // ② 触发「下潜」
+{
+	CheckpointMesh = CreateDefaultSubobject<...>("CheckpointMesh");   // ⑤ 最后才跑
+}
+```
+
+```text
+AMy_CheckPoint 构造被调用
+ └─ 初始化列表 Super(...)
+     └─ APlayerStart 构造被调用
+         └─ 初始化列表 Super(...)
+             └─ AActor 构造体执行        ← ③ 最先真正干活（建 RootComponent）
+         └─ APlayerStart 构造体执行      ← ④
+ └─ AMy_CheckPoint 构造体执行            ← ⑤ 最后
+```
+
+**父类的构造体先跑完，子类的最后才跑。** 跟很多人的直觉相反。
+
+### 96.4 为什么它必须是参数
+
+这是最能说明它作用的一点。想替换父类建的组件：
+
+```cpp
+// 错误做法：写成成员变量
+AMyFancyCheckPoint::AMyFancyCheckPoint()
+{
+	ObjectInitializerRef.SetDefaultSubobjectClass<UMyMesh>("CheckpointMesh");   // 太晚了
+}
+```
+
+这行在 ⑤ 才执行，可父类早在 ③ 就把组件建完了，改配置表已经没意义。
+
+**唯一的窗口期是 ②，也就是初始化列表：**
+
+```cpp
+AMyFancyCheckPoint::AMyFancyCheckPoint(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UMyMesh>("CheckpointMesh"))
+{
+}
+```
+
+所以它只能是参数，跟着初始化列表一起走。
+
+| 时刻 | 谁在执行 | 还能改父类组件吗 |
+|---|---|---|
+| ① | 引擎 | 能 |
+| ② | 子类初始化列表 | **能，最后一次机会** |
+| ③ | `AActor` 构造体 | 不能，已经在建了 |
+| ④ | `APlayerStart` 构造体 | 不能 |
+| ⑤ | `AMy_CheckPoint` 构造体 | 不能，早建完了 |
+
+### 96.5 各类构造签名差异
+
+| 类 | 签名 | 子类能写无参构造吗 |
+|---|---|---|
+| `AActor` | 两个版本都有 | 能 |
+| `APawn` | `(const FObjectInitializer& = FObjectInitializer::Get())` | 能 |
+| `ACharacter` | 同 `APawn` | 能（`AAura_Character()` 没问题） |
+| `APlayerStart` | `(const FObjectInitializer&)` | **不能** |
+| `AGameModeBase` | 同上 | **不能** |
+| `UActorComponent` | 同上 | **不能** |
+| `USaveGame` | 不声明 | 纯数据，不需要 |
+
+差异只在「有没有给默认参数」，机制完全一样。老代码（`APlayerStart`、`AGameModeBase`）是 UE4 早期写的，那时还没推广默认参数；新一点的类都带上了。
+
+**结论：一律写全，就不会被这些差异坑到。**
+
+### 96.6 SetDefaultSubobjectClass 的三个场景
+
+**场景一：换移动组件（非它不可）**
+
+想做滑翔、爬墙，必须重写 `PhysCustom` / `CalcVelocity` / `TickComponent`——这些虚函数在 MovementComponent 上，在 Character 里怎么写都够不着。
+
+```cpp
+AMyGliderCharacter::AMyGliderCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UMyGlideMovementComponent>(
+	      ACharacter::CharacterMovementComponentName))
+{
+}
+```
+
+`ACharacter::CharacterMovementComponentName` 是引擎常量（`"CharMoveComp"`），省得手打字符串。
+
+**场景二：武器组件增强**
+
+```cpp
+AMyGreatSwordCharacter::AMyGreatSwordCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UMyWeaponComponent>("Weapon"))
+{
+}
+```
+
+`UMyWeaponComponent : USkeletalMeshComponent` 内部管拖尾材质、收刀时的 Niagara。`MyCharacter_Base` 里所有 `Weapon->...`、`GetWeapon_Implementation()` 一行都不用改，因为返回类型还是 `USkeletalMeshComponent*`。新能力要主动 Cast 才碰得到：
+
+```cpp
+if (UMyWeaponComponent* W = Cast<UMyWeaponComponent>(GetWeapon()))
+{
+	W->StartTrail();
+}
+```
+
+**`Cast` 成功就代表「这把武器支持拖尾」。** 能力的有无由组件类型决定，不需要 `bIsGreatSword` 这种标记。
+
+**场景三：水晶存档点的呼吸光**
+
+`UMyCrystalMeshComponent : UStaticMeshComponent` 在 `TickComponent` 里用 `Sin` 驱动材质参数，点亮后一直明暗循环。写一次 C++，所有水晶蓝图自动有呼吸光。
+
+但这个场景**蓝图也能做**（每个蓝图连一个 Timeline），组件方案只是更省事、更统一。
+
+### 96.7 两个必须知道的限制
+
+**① 只能换成子类。** 父类那句 `CreateDefaultSubobject<UStaticMeshComponent>` 的返回类型是 `UStaticMeshComponent*`，塞进去的必须是它的派生类，否则类型对不上。所以能换的是「同类但更高级的版本」，不是「完全不同的东西」。
+
+**② 名字必须一字不差。**
+
+```cpp
+// 父类
+CheckpointMesh = CreateDefaultSubobject<UStaticMeshComponent>("CheckpointMesh");
+// 子类
+Super(ObjectInitializer.SetDefaultSubobjectClass<UMyMesh>("CheckPointMesh"));  // 大小写错了
+```
+
+名字对不上时**不报错、不崩溃、不警告**，就是静默地什么都没替换。复制粘贴名字，别手打。
+
+### 96.8 判断标准
+
+| 你要的 | 用什么 |
+|---|---|
+| 换个模型 / 材质 | 换资产（`EditDefaultsOnly` 的 `UStaticMesh*`） |
+| 一次性表现（闪光、音效、弹字） | 蓝图重写 `BlueprintImplementableEvent` |
+| 持续行为，且每个实例都一样 | **换组件类型** |
+| 要重写组件的虚函数 | **只能**换组件类型 |
+
+**别为了「以后可能要用」提前替换组件。** 提前抽象是最常见的过度设计，而且换回去很麻烦——蓝图子类会残留旧的组件引用。
+
+
+
+## 九十七、二段跳：CMC 的边界与 GA 设计（★）
+
+### 97.1 先纠正一个常见误解
+
+**标准二段跳不需要自定义 CMC。** 很多人（包括我一开始）把「二段跳」和「爬墙」混在一起说，但两者差得很远。
+
+引擎里这套机制是完整的：
+
+```cpp
+int32 JumpMaxCount;        // 落地前能跳几次，默认 1
+int32 JumpCurrentCount;    // 已经跳了几次
+
+// DoJump 成功后：JumpCurrentCount++;
+// CanJump 里检查：return JumpCurrentCount < JumpMaxCount;
+// 落地时 ProcessLanded → ResetJumpState → JumpCurrentCount = 0
+```
+
+设成 2，第一次跳 `0→1`，空中第二次 `1→2`，落地清零。**整条链引擎都写好了。**
+
+### 97.2 什么时候才真的要写 CMC 子类
+
+| 需求 | 要自定义 CMC 吗 | 原因 |
+|---|---|---|
+| 二段跳 / 三段跳 | **不需要** | `JumpMaxCount = 2/3` |
+| 每段跳高度不一样 | **需要** | `JumpZVelocity` 是固定值，`DoJump` 分不出第几段 |
+| 二段跳带方向（空中冲刺） | **需要** | 要改水平速度，得进 `PhysFalling` |
+| 二段跳后缓降 / 浮空 | **需要** | 改重力缩放，也在 `PhysFalling` 里 |
+| 蹬墙跳 / 爬墙 | **需要** | 要新移动模式 + `PhysCustom` |
+| 二段跳消耗耐力 | **不需要** | GA 里判断就行 |
+| 二段跳有独立动画音效 | **不需要** | GA 里播蒙太奇 |
+
+最后两行是关键：**表现归 GA，物理归 CMC。** 很多人以为「要加表现」就得改 CMC，其实不用。
+
+### 97.3 为什么跳跃不能全靠 Character
+
+`ACharacter::Jump()` 自己什么都不做：
+
+```cpp
+void ACharacter::Jump()
+{
+	if (CharacterMovement) CharacterMovement->DoJump(false);   // 直接转手
+}
+```
+
+而 `DoJump` 第一件事是问 Character：
+
+```cpp
+if (CharacterOwner && CharacterOwner->CanJump())   // ← 这里挡住你
+{
+	Velocity.Z = JumpZVelocity;
+	SetMovementMode(MOVE_Falling);
+	CharacterOwner->JumpCurrentCount++;
+	return true;
+}
+return false;      // 静默失败，不报错
+```
+
+所以「在 Character 里写 `if (JumpCount < 2) Jump();`」这种绕法，第二段跳**完全没反应**，代码不报错，跳就是不起来。
+
+硬绕成 `LaunchCharacter` 也能跳，但立刻欠三笔债：`JumpCount` 谁重置、`JumpMaxHoldTime` 的按住加力失效、网络预测重放失效。
+
+爬墙更彻底——它需要新的移动状态，而移动状态的分发在：
+
+```cpp
+switch (MovementMode)
+{
+case MOVE_Walking:  PhysWalking(...);  break;
+case MOVE_Falling:  PhysFalling(...);  break;
+case MOVE_Custom:   PhysCustom(...);   break;    // ← 默认空函数，留给继承
+}
+```
+
+这段代码必须在 `TickComponent → PerformMovement → ControlledCharacterMove` 这条链里执行，Character 的 Tick 插不进去，而且两者先后顺序默认不保证——你在 Character 里改 `Velocity`，很可能被组件同一帧覆盖掉。
+
+**Character 是驾驶员，MovementComponent 是发动机。** 驾驶员可以按按钮，但不能用手推车轮。
+
+### 97.4 跳跃能不能做成 GA
+
+能。Lyra 官方就是 `GA_Jump`。但注意 GA 内部还是得转手给 Character：
+
+```cpp
+void UGA_Jump::ActivateAbility(...)
+{
+	if (ALyraCharacter* Char = Cast<ALyraCharacter>(GetAvatarActorFromActorInfo()))
+	{
+		Char->Jump();          // 转手还是给 Character
+	}
+	EndAbility(...);
+}
+```
+
+所以 GA 和 CMC 不是二选一，是**分层**：
+
+| 层 | 决定什么 |
+|---|---|
+| GA / Controller | **准不准跳**：耐力、冷却、眩晕、技能栏 |
+| Character / CMC | **跳起来怎么算**：初速度、重力、落地判定 |
+
+项目里已经有 `bIsStunned`，迟早会遇到「眩晕时不能跳」。**用 GA 加一个 `BlockAbilitiesWithTag` 就完事**；直连 Character 就得在 `Jump()` 前面手写判断。所以这个项目做成 GA 更合适。
+
+### 97.5 被动版 vs 主动版
+
+| | 被动版 | 主动版 |
+|---|---|---|
+| 基类 | `UMy_AuraPassiveAbility` | `UMy_AuraGameplayAbilityBase` |
+| 触发 | 获得即生效 | 每次按键 |
+| 授予 | `GiveAbilityAndActivateOnce` | `GiveAbility` |
+| 消耗冷却 | 没有 | `CommitAbility` |
+| 特效音效 | 没有 | `ExecuteGameplayCue` |
+| 按住控制 | 没有 | `WaitInputRelease` + `JumpMaxHoldTime` |
+| 生命周期 | 一直 active，直到 `OnRemoveAbility` | 激活 → 结束 |
+| 存档 | **必须存**，否则重进就没了 | 不用存（开局就有） |
+
+被动版核心就两行：
+
+```cpp
+// ActivateAbility 里
+Char->JumpMaxCount = 2;
+// OnRemoveAbility 里
+Char->JumpMaxCount = 1;      // 失去能力时还原
+```
+
+注意被动能力必须 `GiveAbilityAndActivateOnce`，`GiveAbility` 只授予不激活，`ActivateAbility` 根本不会跑。而且蓝图里 `AbilityTags` 必须有 `My.Abilities.Type.Passive`，ASC 的 `IsPassiveAbility()` 就靠它判断。
+
+### 97.6 带冷却消耗的完整步骤
+
+前提三个决策必须先定：**扣什么资源**（项目里只有 Health / Mana，扣蓝跳很怪，加耐力属性是另一套活）、**冷却多长**（超过 0.3 秒会挡住二段跳）、**二段跳是否也支持按住**（常见做法是第一段可按住、第二段固定高度）。
+
+**① 加 Tag**
+
+```text
+My.Abilities.Jump            能力标识
+My.Abilities.Type.Active     必须是 Active，标错会被当成被动
+My.InputTag.Jump             输入绑定
+My.GameplayCue.Jump          特效音效
+```
+
+**② 写 GA 类**
+
+```cpp
+void UMy_Ability_Jump::ActivateAbility(...)
+{
+	if (!CommitAbility(Handle, ActorInfo, ActivationInfo))     // 扣消耗 + 进冷却
+	{
+		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
+		return;
+	}
+
+	ACharacter* Char = Cast<ACharacter>(GetAvatarActorFromActorInfo());
+	if (!Char) { EndAbility(...); return; }
+
+	Char->Jump();                                              // 按住加力交给 JumpMaxHoldTime
+	if (JumpCueTag.IsValid()) ExecuteGameplayCue(JumpCueTag);
+
+	UAbilityTask_WaitInputRelease* Task =
+		UAbilityTask_WaitInputRelease::WaitInputRelease(this, true);
+	Task->OnRelease.AddDynamic(this, &UMy_Ability_Jump::OnInputReleased);
+	Task->ReadyForActivation();
+}
+
+void UMy_Ability_Jump::OnInputReleased(float TimeHeld)
+{
+	if (ACharacter* Char = Cast<ACharacter>(GetAvatarActorFromActorInfo()))
+	{
+		Char->StopJumping();       // 高度在这一刻定死
+	}
+	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+}
+```
+
+**③ Character 侧两个参数**
+
+```cpp
+JumpMaxHoldTime = 0.25f;    // 按住最多再加力 0.25 秒
+JumpMaxCount    = 2;
+```
+
+`JumpMaxHoldTime` 就是「高度取决于按住时间」的全部实现：`Jump()` 时把 `JumpForceTimeRemaining` 设成它，之后每帧在 `PhysFalling` 里按剩余时间加力，`StopJumping()` 清零。**不需要写任何逐帧代码。**
+
+**④ 两个 GE**：`GE_Jump_Cost`（Instant，`Mana -= 10`）、`GE_Jump_Cooldown`（Has Duration，0.2 秒）。
+
+**⑤ 蓝图配置四项，错一个就跑不起来**
+
+```text
+AbilityTags                 = My.Abilities.Jump + My.Abilities.Type.Active
+CostGameplayEffectClass     = GE_Jump_Cost
+CooldownGameplayEffectClass = GE_Jump_Cooldown
+InstancingPolicy            = InstancedPerActor      ← 关键
+```
+
+`InstancedPerActor` 是硬要求：`WaitInputRelease` 需要能力实例在等待期间一直活着，`NonInstanced` 会崩或者 Task 立刻失效。
+
+**⑥ 输入绑两个事件**
+
+```cpp
+AuraInputComponent->BindAction(JumpAction, ETriggerEvent::Started,   this, &AMy_Aura_Controller::JumpPressed);
+AuraInputComponent->BindAction(JumpAction, ETriggerEvent::Completed, this, &AMy_Aura_Controller::JumpReleased);
+```
+
+只绑 `Started` 的话，`WaitInputRelease` 永远等不到松手，GA 一直挂着不结束，冷却也永远不开始转。
+
+**⑦ 授予**：开局给就加进 `StartupAbility`；Boss 掉落用 `ASC->GiveAbility(FGameplayAbilitySpec(...))`。
+
+### 97.7 WaitInputRelease 为什么不需要按键参数
+
+它监听的是**「这个能力」的输入释放**，不是「某个按键」。
+
+按键和能力的对应关系在**激活那一刻**就确定了。看 ASC 的 `AbilityInputTagReleased`：
+
+```cpp
+for (FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
+{
+	if (AbilitySpec.DynamicAbilityTags.HasTagExact(InputTag) && AbilitySpec.IsActive())
+	{
+		AbilitySpecInputReleased(AbilitySpec);          // ① 标记 InputPressed = false
+		InvokeReplicatedEvent(                          // ② 广播，带 Handle
+			EAbilityGenericReplicatedEvent::InputReleased,
+			AbilitySpec.Handle,
+			AbilitySpec.ActivationInfo.GetActivationPredictionKey());
+	}
+}
+```
+
+注意第二个参数是 **`AbilitySpec.Handle`**。而 `WaitInputRelease` 在 `Activate()` 里注册时用的是 `GetAbilitySpecHandle()`。两边 Handle 一致才触发。**Task 只认「我所属的那个能力收到了释放信号」，不需要知道是哪个键。**
+
+整条链：
+
+```text
+按下 Jump → 找绑了 InputTag.Jump 的能力 → 激活它
+松开 Jump → 找绑了 InputTag.Jump 的能力 → 广播 InputReleased(Handle)
+                                       → WaitInputRelease 按 Handle 认领
+```
+
+好处：Jump 同时绑空格和手柄 A，任何一个松开都触发，不用写两套。
+
+**第二个参数 `true` 是 `bTestAlreadyReleased`**，解决这个时序：
+
+```text
+t=0ms    按下 Jump
+t=1ms    GA 还没激活（网络延迟 / 预测重放）
+t=30ms   玩家松手了
+t=35ms   GA 终于激活，创建 WaitInputRelease
+```
+
+不检测的话 Task 会傻等下一次松手，这个能力就卡住了：`EndAbility` 不执行、冷却不转、下次按 Jump 也没反应。
+
+所以 ASC 里那两条路分工是：
+
+| 机制 | 解决什么 |
+|---|---|
+| ① `Spec.InputPressed` 标记 | Task 创建**之前**就松手了 |
+| ② `InvokeReplicatedEvent` 广播 | Task 创建**之后**才松手 |
+
+**什么情况下永远等不到**：能力不是通过 InputTag 激活的——`GiveAbilityAndActivateOnce`、`SendGameplayEventToActor`、手动 `TryActivateAbility(Handle)`。这些路径下 `HasTagExact(InputTag)` 匹配不到任何东西，广播永远不发。
+
+所以这条链只对「**玩家按键激活的能力**」成立。
+
+### 97.8 四个容易翻车的点
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `JumpMaxCount = 2` 还是不生效 | 部分版本有 `bCanJumpWhenFalling` 拦着 | 先试一行再加第二行，别一上来两行都写 |
+| 二段跳「按了没反应」 | 冷却 0.5 秒，跳起 0.3 秒就想再跳 | 冷却压到 0.2 秒 |
+| 资源不够时静默失败 | `CommitAbility` 返回 false 后 GA 直接结束 | HUD 做提示，或开头先 `CheckCost` |
+| 第二段跳太高 | `JumpMaxHoldTime` 对第二段也生效 | 跳前临时置 0，`OnInputReleased` 里恢复 |
+
+最后一条的写法：
+
+```cpp
+if (Char->JumpCurrentCount >= 1)     // 已经在空中，这是第二段
+{
+	Char->JumpMaxHoldTime = 0.f;
+}
+Char->Jump();
+```
+
+改完**记得恢复原值**，否则下一次第一段跳就没有按住加力了。
