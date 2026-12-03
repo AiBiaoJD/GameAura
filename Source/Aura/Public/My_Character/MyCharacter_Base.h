@@ -123,6 +123,10 @@ protected:
 	TSubclassOf<UGameplayEffect> DefaultPrimaryAttributeEffectClass;
 
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【仅玩家】读档用的主属性 GE：四个 Modifier 的 Magnitude 类型必须是 SetByCaller，Data Tag 与 My_Attribute.Primary.* 一一对应。留空则读档时退回曲线表 GE。"))
+	TSubclassOf<UGameplayEffect> LoadPrimaryAttributeEffectClass;
+
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【通用】初始化次属性（护甲/暴击/抗性/MaxHealth/MaxMana）。"))
 	TSubclassOf<UGameplayEffect> DefaultSecondAttributeEffectClass;
 

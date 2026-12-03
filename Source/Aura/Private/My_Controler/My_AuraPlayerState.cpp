@@ -1,8 +1,9 @@
-// Copyright ABiao
+﻿// Copyright ABiao
 
 #include "My_Controler/My_AuraPlayerState.h"
 #include "Aura/Public/My_AbilitySystem/My_AuraAbilitySystemComponent.h"
 #include "Aura/Public/My_AbilitySystem/My_AuraAttributeSet.h"
+#include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 
 AMy_AuraPlayerState::AMy_AuraPlayerState()
@@ -90,6 +91,24 @@ void AMy_AuraPlayerState::AddToLevel(int32 number)
 {
 	Level += number;
 	OnLevelChanged.Broadcast(Level);
+
+	//只有这里算「真的升级」：读档走 SetLevel，不会走到这
+	OnLevelUp.Broadcast(Level);
+
+	/* 委托是本地的，跨不了机器。远程客户端要靠 RPC 才能收到通知。
+	 * 主机玩家的 PC 是 local，上面已经广播过了，不用重复发 */
+	if (const APlayerController* PC = Cast<APlayerController>(GetOwner()))
+	{
+		if (!PC->IsLocalController())
+		{
+			ClientNotifyLevelUp(Level);
+		}
+	}
+}
+
+void AMy_AuraPlayerState::ClientNotifyLevelUp_Implementation(int32 NewLevel)
+{
+	OnLevelUp.Broadcast(NewLevel);
 }
 void AMy_AuraPlayerState::AddAttributePoint(int32 number)
 {

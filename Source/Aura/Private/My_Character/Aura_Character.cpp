@@ -4,7 +4,9 @@
 #include "My_Character/Aura_Character.h"
 
 #include "GameFramework/CharacterMovementComponent.h"
+#include "AbilitySystemBlueprintLibrary.h"
 #include "Aura/Public/My_AbilitySystem/My_AuraAbilitySystemComponent.h"
+#include "Aura/Public/My_AbilitySystem/My_AuraAttributeSet.h"
 #include "My_AuraGamePlayTags_Singleton.h"
 #include "Aura/Public/My_AbilitySystem/Data/My_LevelUpInfo.h"
 #include "My_Controler/My_AuraPlayerState.h"
@@ -52,18 +54,183 @@ void AAura_Character::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
 
-	//服务器端初始化InitAbilityActorInfo
+	/* 服务器专属：客户端调用 Possess 会被引擎直接拒绝，不会进到这里 */
+
+	// ① 接线：把 ASC 的 Owner / Avatar 绑上，之后套 GE 才找得到 AttributeSet
 	My_InitAbilityActorInfo();
 
-	//初始化角色Ability
+	// ② 数据：等级 / 属性 / 经验 / 点数（内部区分新游戏和读档）
+	LoadProgress();
+
+	// ③ 技能：开局那批（读档的技能恢复还没做，等 AddCharacterAbilitiesFromSaveData）
 	AddCharacterAbilities();
 }
 
 void AAura_Character::OnRep_PlayerState()
 {
 	Super::OnRep_PlayerState();
-	//客户端初始化InitAbilityActorInfo
+
+	/* 客户端唯一入口：只接线，不碰属性数据。
+	 * 属性值由服务器复制过来（AttributeSet 里每个属性都标了 ReplicatedUsing） */
 	My_InitAbilityActorInfo();
+}
+
+void AAura_Character::My_InitAbilityActorInfo()
+{
+	/* 只做「接线」：把 ASC 和 PlayerState / Character 绑好，然后广播。
+	 * 属性、等级这些「数据」不在这里初始化 —— 那是 LoadProgress 的活。
+	 * 服务器和客户端都会调这个函数，所以每一步都必须是幂等的 */
+
+	//1.Init ability actor info for sever
+	AMy_AuraPlayerState* AuraPlayerState = GetPlayerState<AMy_AuraPlayerState>();
+	check(AuraPlayerState);
+	AuraPlayerState->GetAbilitySystemComponent()->InitAbilityActorInfo(AuraPlayerState, this);
+
+	//2.当AbilityActorInfo设置后,就使用AbilityActorinfoSet(),进行代码耦合
+	//处理捡东西的GE
+	Cast<UMy_AuraAbilitySystemComponent>(AuraPlayerState->GetAbilitySystemComponent())->AbilityActorInfoSet();
+
+	//把PlayerState中的AbilitySystemComponent组件赋值给Aura_Character,避免野指针
+	AbilitySystemComponent = AuraPlayerState->GetAbilitySystemComponent();
+	AttributeSet = AuraPlayerState->GetAttributeSet();
+
+	AbilitySystemComponent->RegisterGameplayTagEvent(FMy_AuraGameplayTags::GetInstance().My_Debuff_Stun, EGameplayTagEventType::NewOrRemoved).AddUObject(this, &AAura_Character::StunTagChanged);
+	AbilitySystemComponent->RegisterGameplayTagEvent(FMy_AuraGameplayTags::GetInstance().My_Debuff_Burn, EGameplayTagEventType::NewOrRemoved).AddUObject(this, &AAura_Character::BurnTagChanged);
+
+	//3.调用Initlayout(),在AMy_AuraHUD类中
+	//因为这时候服务器和客户端的四个参数都为真
+	//APlayerController* PC, APlayerState* PS, UAbilitySystemComponent* ASC, UAttributeSet* AS
+	//Todo:多人游戏客服端中，只有自己的Controller，其他人的controller为空，所以不用特判，跳过即可
+	if (AMy_Aura_Controller* Aura_Controller = Cast<AMy_Aura_Controller>(GetController()))
+	{
+		if (AMy_AuraHUD* AuraHUD = Cast<AMy_AuraHUD>(Aura_Controller->GetHUD()))
+		{
+			AuraHUD->InitOverlay(Aura_Controller, AuraPlayerState, AbilitySystemComponent, AttributeSet);
+		}
+	}
+
+	//4.★ 广播"ASC 已就绪"
+	//  谁在等它：UMy_DebuffNiagaraComponent / 被动技能特效组件 这类"通用零件"。
+	//  它们的 BeginPlay 可能早于这里的初始化（客户端的 ASC 要等 OnRep_PlayerState），
+	//  所以它们会先挂在 OnASCRegistered 上，等这一行广播之后再去注册 Tag 监听。
+	//  ⚠️ 不广播的话，那些组件永远收不到通知 —— 不报错、不崩，只是特效永远不出现。
+	OnASCRegistered.Broadcast(AbilitySystemComponent);
+}
+
+
+void AAura_Character::LoadProgress()
+{
+	/* 客户端不参与：属性 / 等级都靠复制，本地算一遍只会先闪一下默认值 */
+	if (!HasAuthority()) return;
+
+	/* PossessedBy 可能被再触发一次（重新 Possess / 复用 Pawn），
+	 * GE 的 Add 不幂等，套两次主属性就翻倍 */
+	if (bDefaultAttributesApplied) return;
+	bDefaultAttributesApplied = true;
+
+	/* 存档只属于主机。服务器上每个玩家的 Pawn 都会被 Possess，
+	 * 不判断就会把主机的进度套给所有人。客户端玩家一律走曲线表默认值 */
+	if (!IsLocallyControlled())
+	{
+		Super::InitializeDefaultAttribute();
+		return;
+	}
+
+	AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
+	if (!MyGameMode) return;
+
+	const UMy_LoadScreenSaveGame* SaveData = MyGameMode->RetrieveInGameSaveData();
+	if (!SaveData) return;
+
+	// 新游戏：和敌人一样，按职业 + 等级套曲线表
+	if (SaveData->bFirstTimeLoadIn)
+	{
+		Super::InitializeDefaultAttribute();
+		return;
+	}
+
+	/* 读档：先恢复等级 / 经验 / 点数。
+	 * 顺序不能反：次属性的 MMC 会读等级，晚了会算到旧值 */
+	if (AMy_AuraPlayerState* MyPlayerState = GetPlayerState<AMy_AuraPlayerState>())
+	{
+		MyPlayerState->SetLevel(SaveData->PlayerLevel);
+		MyPlayerState->SetXP(SaveData->XP);
+		MyPlayerState->SetAttributePoint(SaveData->AttributePoint);
+		MyPlayerState->SetSpellPoint(SaveData->SpellPoint);
+	}
+
+	// 忘了配 SetByCaller 版主属性 GE 就退回曲线表，否则四维是 0，次属性会算成负的
+	if (!LoadPrimaryAttributeEffectClass)
+	{
+		Super::InitializeDefaultAttribute();
+		return;
+	}
+
+	// 主属性：SetByCaller 注入存档里的四维
+	ApplyPrimaryAttributesFromSave(SaveData);
+
+	// 次属性和血蓝：由主属性算出来（护甲 / 暴击 / MaxHealth / MaxMana）
+	ApplyEffectToSelf(DefaultSecondAttributeEffectClass, 1.f);
+	ApplyEffectToSelf(InitVitalAttributeEffectClass, 1.f);
+}
+
+void AAura_Character::ApplyPrimaryAttributesFromSave(const UMy_LoadScreenSaveGame* SaveData) const
+{
+	/* 四维是任意值（加点、装备、药水叠出来的），曲线表配不出来，
+	 * 所以用 SetByCaller 把存档里的数塞进 Spec 再应用 */
+	if (!SaveData || !AbilitySystemComponent || !LoadPrimaryAttributeEffectClass) return;
+
+	FGameplayEffectContextHandle ContextHandle = AbilitySystemComponent->MakeEffectContext();
+	ContextHandle.AddSourceObject(this);
+
+	const FGameplayEffectSpecHandle SpecHandle =
+		AbilitySystemComponent->MakeOutgoingSpec(LoadPrimaryAttributeEffectClass, 1.f, ContextHandle);
+	if (!SpecHandle.IsValid()) return;
+
+	/* Data Tag 必须和 GE 里每个 Modifier 的 SetByCaller Tag 完全一致，对不上会静默取 0 */
+	const FMy_AuraGameplayTags& GameplayTags = FMy_AuraGameplayTags::GetInstance();
+	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, GameplayTags.My_Attribute_Primary_Strength, SaveData->Strength);
+	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, GameplayTags.My_Attribute_Primary_Intelligence, SaveData->Intelligence);
+	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, GameplayTags.My_Attribute_Primary_Resilience, SaveData->Resilience);
+	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, GameplayTags.My_Attribute_Primary_VIgor, SaveData->Vigor);
+
+	AbilitySystemComponent->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+}
+
+void AAura_Character::SaveProgress_Implementation(const FName& CheckpointTag)
+{
+	/* 只有服务器能写盘：客户端写的是本地文件，重启就没了 */
+	if (!HasAuthority()) return;
+
+	/* 只有主机玩家能写存档。客户端玩家碰到存档点不该覆盖主机的进度 */
+	if (!IsLocallyControlled()) return;
+
+	AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
+	if (!MyGameMode) return;
+
+	UMy_LoadScreenSaveGame* SaveData = MyGameMode->RetrieveInGameSaveData();
+	if (!SaveData) return;
+
+	SaveData->PlayerStartTag = CheckpointTag;
+
+	if (const AMy_AuraPlayerState* MyPlayerState = GetPlayerState<AMy_AuraPlayerState>())
+	{
+		SaveData->PlayerLevel = MyPlayerState->GetPlayerLevel();
+		SaveData->XP = MyPlayerState->GetXP();
+		SaveData->AttributePoint = MyPlayerState->GetAttributePoint();
+		SaveData->SpellPoint = MyPlayerState->GetSpellPoint();
+	}
+
+	const UAttributeSet* MyAttributeSet = GetAttributeSet();
+	SaveData->Strength = UMy_AuraAttributeSet::GetStrengthAttribute().GetNumericValue(MyAttributeSet);
+	SaveData->Intelligence = UMy_AuraAttributeSet::GetIntelligenceAttribute().GetNumericValue(MyAttributeSet);
+	SaveData->Resilience = UMy_AuraAttributeSet::GetResilienceAttribute().GetNumericValue(MyAttributeSet);
+	SaveData->Vigor = UMy_AuraAttributeSet::GetVIgorAttribute().GetNumericValue(MyAttributeSet);
+
+	/* 存档里已经有真实属性了，下次进关卡不要再套一遍曲线表的默认值 */
+	SaveData->bFirstTimeLoadIn = false;
+
+	MyGameMode->SaveInGameProgressData(SaveData);
 }
 
 int32 AAura_Character::FindLevelForXP_Implementation(int32 InXP)
@@ -170,19 +337,6 @@ void AAura_Character::HideMagicCircle_Implementation()
 	}
 }
 
-void AAura_Character::SaveProgress_Implementation(const FName& CheckpointTag)
-{
-	AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
-	if (!MyGameMode) return;
-
-	UMy_LoadScreenSaveGame* SaveData = MyGameMode->RetrieveInGameSaveData();
-	if (!SaveData) return;
-
-	/* 只记出生点标记：属性 / 等级 / 技能的恢复属于另一条链，等 LoadProgress 补上再往这里加 */
-	SaveData->PlayerStartTag = CheckpointTag;
-
-	MyGameMode->SaveInGameProgressData(SaveData);
-}
 
 void AAura_Character::MulticastLevelUpNiagaraFun_Implementation() const
 {
@@ -196,47 +350,6 @@ void AAura_Character::MulticastLevelUpNiagaraFun_Implementation() const
 	}
 }
 
-
-void AAura_Character::My_InitAbilityActorInfo()
-{
-	//1.Init ability actor info for sever
-	AMy_AuraPlayerState* AuraPlayerState = GetPlayerState<AMy_AuraPlayerState>();
-	check(AuraPlayerState);
-	AuraPlayerState->GetAbilitySystemComponent()->InitAbilityActorInfo(AuraPlayerState, this);
-
-	//2.当AbilityActorInfo设置后,就使用AbilityActorinfoSet(),进行代码耦合
-	//处理捡东西的GE
-	Cast<UMy_AuraAbilitySystemComponent>(AuraPlayerState->GetAbilitySystemComponent())->AbilityActorInfoSet();
-
-	//把PlayerState中的AbilitySystemComponent组件赋值给Aura_Character,避免野指针
-	AbilitySystemComponent = AuraPlayerState->GetAbilitySystemComponent();
-	AttributeSet = AuraPlayerState->GetAttributeSet();
-
-	AbilitySystemComponent->RegisterGameplayTagEvent(FMy_AuraGameplayTags::GetInstance().My_Debuff_Stun, EGameplayTagEventType::NewOrRemoved).AddUObject(this, &AAura_Character::StunTagChanged);
-	AbilitySystemComponent->RegisterGameplayTagEvent(FMy_AuraGameplayTags::GetInstance().My_Debuff_Burn, EGameplayTagEventType::NewOrRemoved).AddUObject(this, &AAura_Character::BurnTagChanged);
-
-	//3.调用Initlayout(),在AMy_AuraHUD类中
-	//因为这时候服务器和客户端的四个参数都为真
-	//APlayerController* PC, APlayerState* PS, UAbilitySystemComponent* ASC, UAttributeSet* AS
-	//Todo:多人游戏客服端中，只有自己的Controller，其他人的controller为空，所以不用特判，跳过即可
-	if (AMy_Aura_Controller* Aura_Controller = Cast<AMy_Aura_Controller>(GetController()))
-	{
-		if (AMy_AuraHUD* AuraHUD = Cast<AMy_AuraHUD>(Aura_Controller->GetHUD()))
-		{
-			AuraHUD->InitOverlay(Aura_Controller, AuraPlayerState, AbilitySystemComponent, AttributeSet);
-		}
-	}
-
-	//4.使用Effect初始化Aura的PrimaryAttribute
-	InitializeDefaultAttribute();
-
-	//5.★ 广播"ASC 已就绪"
-	//  谁在等它：UMy_DebuffNiagaraComponent / 被动技能特效组件 这类"通用零件"。
-	//  它们的 BeginPlay 可能早于这里的初始化（客户端的 ASC 要等 OnRep_PlayerState），
-	//  所以它们会先挂在 OnASCRegistered 上，等这一行广播之后再去注册 Tag 监听。
-	//  ⚠️ 不广播的话，那些组件永远收不到通知 —— 不报错、不崩，只是特效永远不出现。
-	OnASCRegistered.Broadcast(AbilitySystemComponent);
-}
 
 void AAura_Character::OnRep_Stunned()
 {

@@ -10,6 +10,8 @@
 #include "My_Interraction/My_PlayerInterface.h"
 #include "Aura_Character.generated.h"
 
+class UMy_LoadScreenSaveGame;
+
 /**
  * 
  */
@@ -50,6 +52,19 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	TObjectPtr<UNiagaraComponent> LevelUpNiagaraComponent;
+
+protected:
+	/* 读档：新游戏套曲线表，读档恢复等级 / 四维属性 / 经验 / 点数。
+	 * 只在服务器 PossessedBy 里调一次，客户端靠属性复制 */
+	void LoadProgress();
+
+	/* 把存档里的四维塞进 Spec 再应用（SetByCaller，曲线表给不了任意值） */
+	void ApplyPrimaryAttributesFromSave(const UMy_LoadScreenSaveGame* SaveData) const;
+
+	/* 防重复套 GE：PossessedBy 可能被再触发一次（重新 Possess / 复用 Pawn），
+	 * GE 的 Add 不幂等，套两次主属性翻倍 */
+	bool bDefaultAttributesApplied = false;
+
 private:
 
 	UPROPERTY(VisibleAnywhere)

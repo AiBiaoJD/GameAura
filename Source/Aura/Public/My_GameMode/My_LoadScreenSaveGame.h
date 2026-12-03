@@ -49,4 +49,36 @@ public:
 	/* 存档内容：槽位状态，读档时写回 SlotVM 决定切哪一页 */
 	UPROPERTY()
 	EMy_SaveSlotStatus SlotStatus = EMy_SaveSlotStatus::Vacant;
+
+	/* 存档内容：玩家等级 / 经验 / 未分配属性点 / 未分配技能点，读档后写回 PlayerState */
+	UPROPERTY()
+	int32 PlayerLevel = 1;
+
+	UPROPERTY()
+	int32 XP = 0;
+
+	UPROPERTY()
+	int32 AttributePoint = 0;
+
+	UPROPERTY()
+	int32 SpellPoint = 0;
+
+	/* 存档内容：四维主属性。次属性和血蓝由 GE 里的 MMC 从它们算出来，不单独存 */
+	UPROPERTY()
+	float Strength = 0.f;
+
+	UPROPERTY()
+	float Intelligence = 0.f;
+
+	UPROPERTY()
+	float Resilience = 0.f;
+
+	UPROPERTY()
+	float Vigor = 0.f;
+
+	/* 是否首次进入：新建档时为 true，第一次存档后置 false
+	 * true  → 进关卡套曲线表 GE，走「新角色」那套默认属性
+	 * false → 进关卡用存档里的四维属性，走 SetByCaller GE */
+	UPROPERTY()
+	bool bFirstTimeLoadIn = true;
 };

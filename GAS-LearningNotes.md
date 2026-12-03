@@ -18285,3 +18285,722 @@ Char->Jump();
 ```
 
 改完**记得恢复原值**，否则下一次第一段跳就没有按住加力了。
+
+## 九十八、多人存档的三种方案（★）
+
+### 98.1 问题的起点
+
+单机时「存档 = 我的进度」这个等式成立，因为只有一个玩家。多人之后它就不成立了：
+
+```
+主机玩家 Lv4 ──┐
+               ├── 都往同一个文件里写 → 互相覆盖
+客户端玩家 Lv3 ─┘
+```
+
+我一开始的代码就是这样：`SaveProgress` 只判断 `HasAuthority()`，谁碰存档点就用谁的数据覆盖。结果客户端升到 3 级碰一下存档点，主机的档就变成 3 级了。
+
+业内有三种处理方式。
+
+### 98.2 三种方案的文件布局
+
+| 方案 | 磁盘上长什么样 | 特点 |
+|---|---|---|
+| **A. 单套存档** | `Slot01.sav` 一个文件装所有 | 最简单，多人时只能存一个人 |
+| **B. 每人一个文件** | `World.sav` + `P_host.sav` + `P_guest.sav` | 世界共享、玩家独立 |
+| **C. 单文件数组** | `Slot01.sav` 里装 `TArray<FPlayerRecord>` | 原子性好，但文件会变大 |
+
+方案 B 的关键不是「给每个玩家存一份完整存档」，而是**先把数据分成两类**：
+
+| 类型 | 例子 | 归谁 | 文件 |
+|---|---|---|---|
+| 世界状态 | 宝箱开了没、怪物死没死、游戏内时间 | 主机（只有一份） | `World.sav` |
+| 玩家状态 | 等级、四维、背包、位置 | 每个玩家各自 | `P_<Key>.sav` |
+
+### 98.3 方案 B 在 UE 里怎么实现
+
+UE 天然支持，因为 `SaveGameToSlot` 的槽位名就是个字符串：
+
+```cpp
+// 世界：一份
+UGameplayStatics::SaveGameToSlot(WorldData, TEXT("Slot01_World"), 0);
+
+// 玩家：一人一份，槽位名带上唯一标识
+const FString PlayerSlot = FString::Printf(TEXT("Slot01_P_%s"), *Key);
+UGameplayStatics::SaveGameToSlot(PlayerData, PlayerSlot, 0);
+```
+
+数据结构要拆成两个类：
+
+```cpp
+UCLASS()
+class UMy_WorldSaveGame : public USaveGame
+{
+	GENERATED_BODY()
+public:
+	FString MapName;
+	FName LastCheckpointTag;
+	TArray<FString> PlayerKeys;   // 这个档里来过谁（删档要用）
+};
+
+UCLASS()
+class UMy_PlayerSaveGame : public USaveGame
+{
+	GENERATED_BODY()
+public:
+	FString PlayerKey;
+	int32 PlayerLevel = 1;
+	int32 XP = 0;
+	int32 AttributePoint = 0;
+	int32 SpellPoint = 0;
+	float Strength = 0.f;
+	float Intelligence = 0.f;
+	float Resilience = 0.f;
+	float Vigor = 0.f;
+	bool bFirstTimeLoadIn = true;
+};
+```
+
+注意：原来的 `UMy_LoadScreenSaveGame` 其实承担了**两个职责**——主菜单的槽位元数据 + 游戏内的进度数据。拆分时**只拆第二个**，第一个还要留给主菜单用。
+
+### 98.4 读写归属：两个 Pawn 各写各的
+
+服务器上每个玩家的 Pawn 都会被 `Possess`，也都会触发 `SaveProgress`。区别只在写哪个文件：
+
+| Pawn | `HasAuthority()` | 写哪个文件 |
+|---|---|---|
+| 主机玩家 Pawn | true | `P_host.sav` |
+| 客户端玩家 Pawn | **true**（它也在服务器上） | `P_guest.sav` |
+
+```cpp
+void AAura_Character::SaveProgress_Implementation(const FName& CheckpointTag)
+{
+	if (!HasAuthority()) return;                    // 挡客户端机器
+
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!PC) return;
+
+	AMyGameModeBase* GM = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
+	if (!GM) return;
+
+	GM->SavePlayerProgress(PC->PlayerState, CheckpointTag);   // 自己那份
+	GM->SaveWorldProgress(CheckpointTag);                      // 世界状态
+}
+```
+
+**「存客户端玩家的数据」不等于「在客户端上存」。** 全程都在服务器执行，写的是主机硬盘上的文件。客户端机器上一个字节都不写。
+
+### 98.5 方案 B 让 IsLocallyControlled 判断消失
+
+改造前必须写：
+
+```cpp
+if (!IsLocallyControlled())
+{
+	Super::InitializeDefaultAttribute();
+	return;   // 客户端玩家不读主机的档
+}
+```
+
+改造后不需要了：
+
+```cpp
+const FString Key = GM->GetPlayerKey(PC->PlayerState);
+UMy_PlayerSaveGame* Save = GM->RetrieveOrCreatePlayerSave(Key);
+```
+
+因为「读哪份文件」已经由 Key 决定了，不存在「选谁」的问题。
+
+**用数据隔离代替条件判断**——条件判断会漏（我已经漏过一次），数据隔离不会。
+
+### 98.6 为什么 B 是工业主流
+
+| 游戏 | 方案 | 具体形态 |
+|---|---|---|
+| Minecraft | **B** | `level.dat` + `playerdata/<UUID>.dat` |
+| Terraria | **B** | `.wld` + `Players/*.plr`（存在玩家自己电脑） |
+| Valheim | **B** | 世界在服务器，玩家数据在玩家本机 |
+| Don't Starve Together | **B** | `session/<klei_id>` 每玩家一个 |
+| ARK | **B** | `.ark` + `.arkprofile` |
+| Palworld | **B + C** | `Level.sav`（世界+帕鲁）+ `Players/<steamid>.sav` |
+| MMO / 手游 | 都不用文件 | 数据库按账号 ID 查表 |
+
+原因很直接：**世界文件必须共享，玩家文件必须独立。** 混在一个文件里，一个玩家存档失败可能损坏整个世界，而且玩家进出会频繁重写大文件。
+
+方案 C 主要出现在 UE 小项目里，因为 `USaveGame` 天然是单文件，图省事全塞进去。帕鲁那种混合方案是折中：频繁变动的玩家数据拆出去，减少主文件写入。
+
+### 98.7 改造清单（六步，有依赖顺序）
+
+| 步 | 改哪里 | 干什么 |
+|---|---|---|
+| 0 | `MyGameModeBase` | 拿到玩家的唯一标识（Key） |
+| 1 | 存档类 | 拆成 World + Player |
+| 2 | `MyGameModeBase` | 加文件读写函数（拼槽位名） |
+| 3 | `Aura_Character` | `LoadProgress` / `SaveProgress` 改成读写自己那份 |
+| 4 | `MyGameModeBase` | 加 `PostLogin` / `Logout` |
+| 5 | `MyGameModeBase` | 删档要删多个文件 |
+| 6 | `Aura_Character` | 删掉 `IsLocallyControlled()` |
+
+第 0 步不做完，后面全白做——Key 不稳定，重连就找不到自己的存档。
+
+---
+
+## 九十九、玩家身份：Key 从哪来（★）
+
+### 99.1 为什么必须有 Key
+
+方案 B 的所有流程都依赖一件事：**认出「这是上次那个玩家」。**
+
+```
+Slot01_P_<Key>.sav
+         ↑
+    这个 Key 必须每次都一样
+```
+
+Key 变了 = 文件名变了 = 读不到旧档。
+
+### 99.2 五种来源的稳定性对比
+
+| 来源 | 稳定吗 | 成本 | 适用 |
+|---|---|---|---|
+| Steam ID | ✅ 永久 | 开发者账号（约 700 元） | 上架 Steam |
+| **EOS ID** | ✅ 永久 | **免费**，UE 官方插件 | **推荐** |
+| 主机平台 ID | ✅ 永久 | 上主机才需要 | PS / Xbox |
+| **玩家名（手动输入）** | 中（重名会撞） | 零 | **个人 Demo** |
+| 本地 GUID | 中（PIE 下会撞） | 小 | 只适合单机 |
+| `GetPlayerId()` | ❌ 重连就变 | 零 | 不推荐 |
+| 存档槽位（选 1/2/3） | ✅ 稳定 | 零 | 单人游戏 |
+
+**关键认知**：不是「必须 Steam」，是「必须一个稳定的唯一标识」。很多单机游戏根本不认人，只认槽位。
+
+但**多人存档必须按身份存**，因为主机没法用「第几个连进来的人」定位——今天你先连、明天他先连，顺序就乱了。
+
+### 99.3 `GetPlayerId()` 为什么不能当持久身份
+
+```cpp
+PS->GetPlayerId();   // 256、257、258...
+```
+
+引擎自增分配。看起来方便，但：
+
+- 玩家断开重连 → 服务器给新 ID → 找不到原来的存档
+- 连接顺序变了 → ID 也变
+
+只能当「这一局内的临时编号」，不能当持久身份。
+
+### 99.4 玩家名方案：名字要跨过两道坎
+
+Minecraft 离线服务器就是这么干的——玩家名就是身份。但名字会经历两次丢失：
+
+| 关卡 | 会丢什么 | 解决办法 |
+|---|---|---|
+| 主菜单 → 游戏关卡（`ClientTravel`） | Widget 被销毁 | 存到 **GameInstance**（跨关卡存活） |
+| 客户端 → 服务器（网络） | 本地数据传不过去 | 通过 **URL 参数** 带过去 |
+
+**① GameInstance 存名字**
+
+```cpp
+// My_GameInstance.h
+UPROPERTY()
+FString LocalPlayerName;
+```
+
+**② 加入游戏时塞进 URL**
+
+```cpp
+void UMy_MainMenu::JoinGame(const FString& Address)
+{
+	UMy_GameInstance* GI = GetGameInstance<UMy_GameInstance>();
+	APlayerController* PC = GetOwningPlayer();
+	if (!GI || !PC || GI->LocalPlayerName.IsEmpty()) return;
+
+	const FString URL = FString::Printf(TEXT("%s?Name=%s"),
+		*Address, *GI->LocalPlayerName);
+
+	PC->ClientTravel(URL, TRAVEL_Absolute);
+}
+```
+
+实际发出去的是 `192.168.1.100:17777?Name=Guest`。
+
+**为什么用 URL 参数而不是 RPC**：URL 参数在**连接建立的最早期**就到服务器了，比任何 RPC 都早。而 `LoadProgress` 在 `Possess` 时就要用 Key，时序上必须赶在它前面。
+
+**③ 服务器在 `InitNewPlayer` 接住**
+
+```cpp
+FString AMyGameModeBase::InitNewPlayer(APlayerController* NewPlayerController,
+	const FUniqueNetIdRepl& UniqueId, const FString& Options, const FString& Portal)
+{
+	const FString Name = UGameplayStatics::ParseOption(Options, TEXT("Name"));
+	if (!Name.IsEmpty())
+	{
+		NewPlayerController->SetPlayerName(Name);
+	}
+
+	return Super::InitNewPlayer(NewPlayerController, UniqueId, Options, Portal);
+}
+```
+
+`InitNewPlayer` 在 `PostLogin` **之前**调用，所以名字在准备档案时就已就绪。
+
+### 99.5 名字必须清洗（不能省）
+
+名字会变成**文件名**，必须去掉非法字符：
+
+```cpp
+FString SanitizeKey(const FString& In)
+{
+	FString Out = In;
+	const FString Invalid = TEXT("/\\:*?\"<>| ");
+	for (const TCHAR C : Invalid)
+	{
+		Out.ReplaceCharInline(C, TEXT('_'));
+	}
+	return Out.IsEmpty() ? TEXT("Player") : Out;
+}
+```
+
+不做这一步的后果：玩家输入 `A/B`，`SaveGameToSlot` 会因为路径非法失败，而且**不报错**，存档静默丢失。
+
+### 99.6 `GetPlayerKey` 的分层设计
+
+```cpp
+FString AMyGameModeBase::GetPlayerKey(APlayerState* PS) const
+{
+	if (!PS) return TEXT("Unknown");
+
+	// ① 有平台 ID 就用平台的（以后接 EOS 走这里）
+	const FUniqueNetIdRepl& Id = PS->GetUniqueId();
+	if (Id.IsValid()) return SanitizeKey(Id->ToString());
+
+	// ② 主机：切图后 PlayerState 会重建，名字从 GI 读更可靠
+	if (APlayerController* PC = Cast<APlayerController>(PS->GetOwner()))
+	{
+		if (PC->IsLocalController())
+		{
+			if (const UMy_GameInstance* GI = GetGameInstance<UMy_GameInstance>())
+			{
+				if (!GI->LocalPlayerName.IsEmpty())
+					return SanitizeKey(GI->LocalPlayerName);
+			}
+		}
+	}
+
+	// ③ 客户端：用 URL 传过来的名字
+	return SanitizeKey(PS->GetPlayerName());
+}
+```
+
+**分层的好处**：以后接 EOS，只改这一个函数，方案 B 的其他代码一行都不用动。
+
+**注意第 ② 步**：`ServerTravel` 是非无缝的，`PlayerState` 会被销毁重建，名字回到默认值。所以主机走 GI 分支，不走 `PlayerState` 分支。
+
+---
+
+## 一百、连接：PIE 自动 vs 打包后手动（★）
+
+### 100.1 PIE 替你做了什么
+
+在 PIE 里设 `Play As Listen Server` + `Number of Players = 2`，点 Play 之后引擎做了这些：
+
+| 步 | 谁做的 | 内容 |
+|---|---|---|
+| 1 | 你 | 点 Play |
+| 2 | 引擎 | 起服务器世界，监听 17777 |
+| 3 | **PIE 特有** | 自动起第二个客户端进程 |
+| 4 | **PIE 特有** | 客户端自动连 `127.0.0.1:17777` |
+| 5 | 引擎 | `PreLogin → Login → PostLogin → Possess` |
+
+第 3、4 步只有 PIE 会做，打包后必须自己写。
+
+### 100.2 为什么「感觉不到客户端加入」
+
+`AGameModeBase::PostLogin` 是虚函数，**有默认实现**。不重写它，它照样执行——而且必须执行，否则客户端连角色都不会有。
+
+所以「感觉不到」是因为没在旁边看，不是因为没发生。想看的话加一行：
+
+```cpp
+void AMyGameModeBase::PostLogin(APlayerController* NewPlayer)
+{
+	Super::PostLogin(NewPlayer);
+
+	const FString Msg = FString::Printf(TEXT("[PostLogin] %s 加入，当前 %d 人"),
+		*GetNameSafe(NewPlayer), GetNumPlayers());
+
+	UE_LOG(LogTemp, Warning, TEXT("%s"), *Msg);
+	GEngine->AddOnScreenDebugMessage(-1, 15.f, FColor::Green, Msg);
+}
+```
+
+### 100.3 端口监听的时机
+
+这个必须搞清楚，否则会一直连不上：
+
+| 阶段 | 端口状态 | 客户端能连吗 |
+|---|---|---|
+| 主菜单（LoadMenu 关卡） | **未监听** | ❌ |
+| 主机点 Play → `ServerTravel("Dungeon?listen")` | 开始监听 17777 | ✅ |
+| 客户端 `open IP:17777` | 正常 | ✅ |
+
+**原因**：`?listen` 参数只在 `ServerTravel` 的 URL 里带。主菜单阶段服务器没在监听任何端口。
+
+所以**客户端必须等主机进到游戏关卡之后才能连**——跟饥荒「主机先开档、世界加载完、别人才能加入」完全一样。
+
+### 100.4 三种连接实现，按成本排序
+
+**① 控制台命令（零代码）**
+
+打包 Development 版，客户端按 `~`：
+
+```
+open 192.168.1.100:17777
+```
+
+`open` 内部就是 `ClientTravel`。Shipping 版没有控制台。
+
+**② 主菜单加输入框（Demo 用这个）**
+
+```cpp
+void UMy_MainMenu::JoinGame(const FString& Address)
+{
+	if (APlayerController* PC = GetOwningPlayer())
+	{
+		PC->ClientTravel(Address, TRAVEL_Absolute);
+	}
+}
+```
+
+两行。连上之后的流程全走已有的 `PossessedBy` / `OnRep_PlayerState`，不用改任何逻辑。
+
+**③ Session 系统（Steam / EOS，真正上线用）**
+
+```cpp
+// 主机
+Session->CreateSession(0, TEXT("AuraSession"), Settings);
+
+// 客户端
+Session->FindSessions(0, SearchSettings);   // 异步
+Session->JoinSession(0, TEXT("AuraSession"), Result);   // 内部自动 ClientTravel
+```
+
+配套要改 `DefaultEngine.ini`：
+
+```ini
+[OnlineSubsystem]
+DefaultPlatformService=EOS
+
+[/Script/Engine.GameEngine]
++NetDriverDefinitions=(DefName="GameNetDriver",DriverClassName="OnlineSubsystemEOS.NetDriverEOS",DriverClassNameFallback="OnlineSubsystemUtils.IpNetDriver")
+```
+
+### 100.5 四种「找地址」的方式
+
+| 方式 | 你要做什么 | 例子 |
+|---|---|---|
+| 手输 IP | 知道对方 IP | 方案 ②、CS 1.6 的 `connect` |
+| 局域网广播 | 什么都不做，列表自动出现 | 饥荒局域网、Minecraft 局域网 |
+| 中心服务器目录 | 从列表里挑 | 饥荒「浏览世界」、Rust |
+| 好友邀请 | 点邀请 | Steam 游戏几乎都有 |
+
+**四种最后都归结为同一行代码**——`ClientTravel("某个地址", TRAVEL_Absolute)`。区别只在「地址是怎么来的」。
+
+饥荒的「加入游戏」按钮长得像方案 ②，但里面装的是 Session（第三层）。它没有输入 IP 的入口，所有入口都是「帮你找到地址」。
+
+### 100.6 你连的是「进程」，不是「文件」
+
+```
+主机磁盘上的 Slot01.sav   ← 只是快照，躺着不动
+        ↓ 主机点「加载存档」
+主机进程里的 World 实例   ← 活的，有内存状态、有网络监听
+        ↓ 客户端连接
+客户端加入这个世界        ← 连的是进程，不是文件
+```
+
+**主机没开游戏，你无法「加入存档」。** 文件在磁盘上，但没有进程提供服务。
+
+准确说法：**你加入的是「一个正在运行的世界」，不是「一个存档文件」。存档只是这个世界的出生点。**
+
+### 100.7 打包后必须检查的三件事
+
+| 项 | 说明 |
+|---|---|
+| 地图一致性 | 客户端本地必须有目标地图，打包时一起打进去 |
+| 防火墙 | Windows 首次监听会弹提示，必须点允许；否则连接超时且**无报错** |
+| 版本 | Development 有控制台，Shipping 没有 |
+
+---
+
+## 一百零一、服务器与客户端的对象归属（★）
+
+### 101.1 N 个玩家，N 套对象
+
+以 3 个玩家（主机 + 甲 + 乙）为例。
+
+**服务器进程：**
+
+| 对象 | 数量 | 备注 |
+|---|---|---|
+| `GameMode` | 1 | 只有服务器有 |
+| `GameState` | 1 | 复制给所有人 |
+| `PlayerController` | 3 | 每人一个 |
+| `PlayerState` | 3 | 每人一个，**权威** |
+| `Pawn` | 3 | 每人一个 |
+| `HUD` | **1** | 只有主机的 |
+| `WidgetController` | **1** | 只有主机的 |
+
+**客户端甲进程：**
+
+| 对象 | 数量 | 备注 |
+|---|---|---|
+| `GameMode` | **0** | `GetGameMode()` 永远返回 `nullptr` |
+| `GameState` | 1 | 复制品 |
+| `PlayerController` | **1** | 只有自己的 |
+| `PlayerState` | 3 | 全部复制品 |
+| `Pawn` | 3 | 全部复制品 |
+| `HUD` | 1 | 自己的 |
+| `WidgetController` | 1 | 自己的，**只绑自己的 PS** |
+
+### 101.2 最关键的不对称
+
+```
+PC：  服务器 3 个 → 客户端 1 个     ← 不复制
+PS：  服务器 3 个 → 客户端 3 个     ← 全复制
+Pawn：服务器 3 个 → 客户端 3 个     ← 全复制
+```
+
+客户端能看见别人的**角色**（Pawn 在动）、别人的**等级**（PS 在变），但**拿不到别人的 PlayerController**。
+
+### 101.3 PC 为什么不复制
+
+`PlayerController` 代表的是「一个网络连接 + 一个输入源」：
+
+| 理由 | 说明 |
+|---|---|
+| 别人的输入对你没意义 | 你不需要知道他按了什么键 |
+| 权限会乱 | 客户端能调别人 PC 上的 RPC 吗？ |
+| 纯浪费带宽 | PC 上全是输入状态、摄像机、HUD 引用 |
+
+你需要的两样东西（位置、数据）分别由 Pawn 和 PS 提供，PC 是多余的。
+
+### 101.4 数据在 PlayerState，不在 Pawn
+
+```
+PlayerState（权威）
+  ├─ Level / XP / 点数
+  └─ ASC
+       └─ AttributeSet（Health / Strength / ...）
+
+Pawn
+  └─ 位置 / 旋转 / 动画 / 移动状态
+```
+
+**为什么这个区分重要**：`Pawn` 会死、会重生、会被替换。
+
+```
+玩家死亡 → Pawn 被销毁 → 重生一个新 Pawn
+```
+
+数据存在 Pawn 上，一死全没了；存在 `PlayerState` 上，重生后还在。
+
+**这就是教程把 ASC 挂在 PlayerState 而不是 Character 上的根本原因。**
+
+复制也是**两条独立通道**，不是「复制 Pawn 顺便带数据」：
+
+| 通道 | 复制什么 | 频率 |
+|---|---|---|
+| `PlayerState → PlayerState` | 等级、XP、四维 | 值变化时 |
+| `Pawn → Pawn` | 位置、旋转、动画 | 每帧（高频） |
+| `PlayerController → 别人` | **什么都不复制** | — |
+
+### 101.5 这个不对称解释了两件事
+
+**① 为什么客户端 UI 只显示自己的数据**
+
+客户端甲的 `WidgetController` 是在甲的 HUD 里创建的，它绑的是甲的 PS。乙的 PS 虽然在客户端上（复制品），但**没有任何 Widget 订阅它**。
+
+所以乙升级时，甲屏幕上不弹 UI——不是 bug，是设计。
+
+**② 为什么客户端遍历玩家只能拿到 1 个**
+
+```cpp
+// 客户端上只执行 1 次
+for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It) { }
+
+// 想遍历所有玩家，必须走 GameState
+for (APlayerState* PS : GetWorld()->GetGameState()->PlayerArray) { }
+```
+
+**这个坑很常见**：想给「所有玩家」发东西，用 PC 迭代器在客户端会漏人。
+
+### 101.6 记法
+
+> **服务器：N 个玩家，N 套完整对象。**
+> **客户端：1 个自己 + N 份「别人的数据副本」，但没有别人的「连接」。**
+
+**服务器管逻辑，客户端管表现。**
+
+---
+
+## 一百零二、升级委托的三层链路（★）
+
+### 102.1 症状
+
+客户端玩家打怪升级，客户端自己的屏幕上不弹升级 UI。服务器玩家升级，服务器正常弹。
+
+### 102.2 根因：广播发到了没人听的那个对象
+
+```cpp
+void AMy_AuraPlayerState::AddToLevel(int32 number)
+{
+	Level += number;
+	OnLevelChanged.Broadcast(Level);
+	OnLevelUp.Broadcast(Level);   // ← 在服务器上的 PS A 上广播
+}
+```
+
+| 对象 | 数据 | 订阅者 | 结果 |
+|---|---|---|---|
+| 服务器上的 PS A | ✅ 权威 | ❌ **空**（服务器上远程 PC 没有 HUD，没创建 WidgetController） | 广播空转 |
+| 客户端上的 PS B | ✅ 复制品 | ✅ 有（甲的 WidgetController） | 但没人对它广播 |
+
+**A 有数据没听众，B 有听众没数据源。**
+
+### 102.3 「空转」的准确含义
+
+委托在内存里就是个数组：
+
+```cpp
+struct FMy_PlayerStateChangedSignature
+{
+	TArray<TFunction<void(int32)>> Subscribers;
+};
+```
+
+`Broadcast` 展开是：
+
+```cpp
+for (int32 i = 0; i < Subscribers.Num(); ++i)
+{
+	Subscribers[i](Value);
+}
+```
+
+数组长度是 0，循环一次都不进，**函数正常返回，不报错**。
+
+就像站在空房间里喊「我升级了」——嗓子确实动了，但没人听到。
+
+### 102.4 解法：Client RPC 让客户端在自己那边喊
+
+```cpp
+void AMy_AuraPlayerState::AddToLevel(int32 number)
+{
+	Level += number;
+	OnLevelChanged.Broadcast(Level);
+	OnLevelUp.Broadcast(Level);
+
+	// 委托跨不了机器，远程客户端要靠 RPC 收到通知
+	if (const APlayerController* PC = Cast<APlayerController>(GetOwner()))
+	{
+		if (!PC->IsLocalController())
+		{
+			ClientNotifyLevelUp(Level);
+		}
+	}
+}
+
+void AMy_AuraPlayerState::ClientNotifyLevelUp_Implementation(int32 NewLevel)
+{
+	OnLevelUp.Broadcast(NewLevel);   // ← 在 B 上广播，B 有订阅者
+}
+```
+
+**RPC 干的事只有一件：把「广播」这个动作搬到客户端，在 B 身上执行。** 它不碰 UI。
+
+### 102.5 完整链路：两层委托 + 一层 RPC
+
+```
+服务器 AddToLevel
+  ├─ OnLevelUp.Broadcast()        ← 第 1 层，A 上，空转
+  └─ ClientNotifyLevelUp(Level)   [RPC]
+        └─ 客户端 ClientNotifyLevelUp_Implementation
+              └─ OnLevelUp.Broadcast()   ← 第 1 层，B 上，有人听 ✅
+                    └─ WidgetController 的 lambda
+                          └─ OnPlayerLevelUp.Broadcast()   ← 第 2 层
+                                └─ 蓝图 Event OnPlayerLevelUp
+                                      └─ 播动画
+```
+
+| 委托 | 属于谁 | 谁订阅 | 谁广播 |
+|---|---|---|---|
+| `OnLevelUp` | `PlayerState` | WidgetController | 服务器（A）/ RPC（B） |
+| `OnPlayerLevelUp` | `WidgetController` | 蓝图 | WidgetController 转发 |
+
+**RPC 只解决第一层。** 第二层本来就在客户端，没跨机器。
+
+### 102.6 为什么「计数器方案」失败了
+
+我先试过另一种思路：加一个复制的 `LevelUpCounter`，服务器升级时 +1，客户端对比计数器变化来判断「这次是真升级还是读档」。
+
+逻辑上没问题，但**第一次升级被吞了**。
+
+原因：**属性值没变化时，`OnRep` 不会触发。**
+
+```
+客户端 PlayerState 创建：Level = 1（默认值）
+服务器也是：             Level = 1
+值相同 → 不复制 → OnRep_Level 不触发
+
+客户端第一次升级：
+服务器 Level 1 → 2       ← 这才是 OnRep_Level 的第一次调用
+→ bLevelUpCounterInitialized == false
+→ 走初始化分支，return
+→ 升级事件被吃掉
+```
+
+我假设「首次复制会先来一次」，但实际上初始值相同根本不会复制。**第一次 `OnRep` 恰好就是升级那次，被初始化逻辑吞了。**
+
+**教训**：依赖「属性变化」做间接推断，很脆弱。RPC 直接告诉原因，不依赖值变化、不依赖时序。
+
+### 102.7 委托为什么跨不了机器
+
+`DECLARE_MULTICAST_DELEGATE` 是**纯本地 C++ 事件**，`BlueprintAssignable` 只是暴露给蓝图，**都不参与复制**。
+
+所以「一种委托 + bool 参数」的写法在客户端一样会坏：
+
+| 场景 | 服务器调 | 客户端 `OnRep_Level` 里填什么 |
+|---|---|---|
+| 真升级 | `Broadcast(5, true)` | `Broadcast(5, ???)` |
+| 读档 | `Broadcast(4, false)` | `Broadcast(4, ???)` |
+
+那个 `???` 从哪来？必须从服务器复制过来。**换成一种委托，照样需要额外信号。**
+
+拆成两种委托只是让蓝图连线更顺手：订阅者各取所需，不用写 Branch。
+
+### 102.8 该响没响 vs 不该响所以没响
+
+这是最容易混的地方，两者方向相反：
+
+| 场景 | 该弹吗 | 实际 | 性质 |
+|---|---|---|---|
+| **甲自己打怪升级** | ✅ 该弹 | 之前不弹 → 现在弹 | **bug，已修** |
+| 乙打怪升级 | ❌ 不该弹 | 不弹 | ✅ 正确 |
+| 主机打怪升级 | ❌ 不该弹 | 不弹 | ✅ 正确 |
+| 读档 | ❌ 不该弹 | 不弹 | ✅ 正确 |
+
+**只有第一行是 bug。** 后三行是「根本没订阅别人」，属于设计。
+
+### 102.9 排查三问
+
+以后再遇到「服务器对、客户端不对」，先问三句：
+
+1. **这段代码在哪个进程跑？**（`HasAuthority()`）
+2. **广播的对象，它的订阅者在哪个进程？**（有没有 HUD / WidgetController）
+3. **如果跨了进程，有没有 RPC 或复制属性做桥？**
+
+三个问题问完，基本能定位。
+
+### 102.10 一句话总结
+
+> **委托是某个对象身上的订阅者数组。服务器对 A 广播，只有订阅了 A 的人能听到。客户端的 WidgetController 订阅的是 B，所以听不到 A。RPC 的作用是让服务器直接在 B 身上喊一声。**
+
+**委托是本地事件，永远不跨机器。跨机器传「原因」，只有 RPC 一条路；跨机器传「值」，走属性复制。**

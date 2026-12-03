@@ -30,6 +30,11 @@ public:
 	
 	FMy_PlayerStateChangedSignature OnXPChanged;
 	FMy_PlayerStateChangedSignature OnLevelChanged;
+
+	/* 只在游戏内真正升级（AddToLevel）时广播。
+	 * 读档走 SetLevel，不触发这个 —— 避免一进游戏就弹升级 UI */
+	FMy_PlayerStateChangedSignature OnLevelUp;
+
 	FMy_PlayerStateChangedSignature OnAttributePointChanged;
 	FMy_PlayerStateChangedSignature OnSpellPointChanged;
 
@@ -48,6 +53,11 @@ public:
 	void AddToLevel(int32 number);
 	void AddAttributePoint(int32 number);
 	void AddSpellPoint(int32 number);
+
+	/* 服务器告诉对应客户端「你升级了」。
+	 * 委托是本地的、跨不了机器，远程客户端只能靠 RPC 收到通知 */
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyLevelUp(int32 NewLevel);
 
 	UPROPERTY(EditDefaultsOnly)
 	TObjectPtr<UMy_LevelUpInfo> LevelUpInfo;

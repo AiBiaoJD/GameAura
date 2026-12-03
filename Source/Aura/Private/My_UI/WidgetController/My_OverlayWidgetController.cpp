@@ -16,6 +16,13 @@ void UMy_OverlayWidgetController::BroadcastInitiaValues()
 	OnMaxHealthChanged.Broadcast(GetAuraAS()->GetMaxHealth());
 	OnManaChanged.Broadcast(GetAuraAS()->GetMana());
 	OnMaxManaChanged.Broadcast(GetAuraAS()->GetMaxMana());
+
+	/* 等级也要补一次：客户端收到 Level 复制时 OnRep_Level 已经广播过了，
+	 * 那会儿 Widget 还没绑定，UI 会一直停在初始值 1 */
+	if (const AMy_AuraPlayerState* PS = GetAuraPS())
+	{
+		OnPlayerLevelChanged.Broadcast(PS->GetPlayerLevel());
+	}
 }
 
 //ATTributeSet里面属性发生改变，调用的回调函数
@@ -54,6 +61,11 @@ void UMy_OverlayWidgetController::BindCallbacksToDependencies()
 		GetAuraPS()->OnLevelChanged.AddLambda([this](int32 NewLevel)
 		{
 			OnPlayerLevelChanged.Broadcast(NewLevel);
+		});
+		//只有游戏内升级才往下传，读档 SetLevel 不会触发这条
+		GetAuraPS()->OnLevelUp.AddLambda([this](int32 NewLevel)
+		{
+			OnPlayerLevelUp.Broadcast(NewLevel);
 		});
 	}
 

@@ -74,6 +74,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "My_GAS|Level")
 	FMy_OnPlayerStateChangedSignature OnPlayerLevelChanged; // int32: 新等级
 
+	/* 只在游戏内升级时触发，读档进游戏不触发。升级提示 UI 绑这个 */
+	UPROPERTY(BlueprintAssignable, Category = "My_GAS|Level")
+	FMy_OnPlayerStateChangedSignature OnPlayerLevelUp; // int32: 新等级
+
 	UPROPERTY(BlueprintAssignable, Category = "My_GAS|Message")
 	FMy_MessageWidgetRowSignature OnMessageWidgetRow;
 

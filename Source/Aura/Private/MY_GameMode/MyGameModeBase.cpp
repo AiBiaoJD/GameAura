@@ -4,6 +4,8 @@
 #include "My_GameMode/MyGameModeBase.h"
 
 #include "GameFramework/PlayerStart.h"
+#include "GameFramework/PlayerController.h"
+#include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "My_GameMode/My_AuraGameInstance.h"
 #include "My_GameMode/My_LoadScreenSaveGame.h"
@@ -77,20 +79,47 @@ void AMyGameModeBase::TravelToMap(UMy_MVVM_LoadSlot* Slot) const
 {
 	if (!IsValid(Slot)) return;
 
+	UWorld* World = GetWorld();
+	if (!World) return;
+
 	/* 槽位里记的是显示名，用它去 Maps 表里换出真正的关卡资产 */
 	const TSoftObjectPtr<UWorld>* Map = Maps.Find(Slot->GetMapName());
-	if (Map && !Map->IsNull())
+	const TSoftObjectPtr<UWorld>& TargetMap = (Map && !Map->IsNull()) ? *Map : DefaultMap;
+	if (TargetMap.IsNull()) return;
+
+	const ENetMode NetMode = World->GetNetMode();
+
+	// 单机：直接切，不需要任何网络参数
+	if (NetMode != NM_ListenServer && NetMode != NM_DedicatedServer)
 	{
-		/* 第一个参数是 WorldContext，传 this 即可 */
-		UGameplayStatics::OpenLevelBySoftObjectPtr(this, *Map);
+		/* 单机没有 Host:Port 的概念，传完整包名用 absolute 语义最直接 */
+		UGameplayStatics::OpenLevelBySoftObjectPtr(this, TargetMap, true);
 		return;
 	}
 
-	/* 兜底：表里没这张图（比如 DefaultMapName 忘了配）就退回默认关卡，避免点 Play 没反应 */
-	if (!DefaultMap.IsNull())
+	/* 联机切图必须带 ?listen，否则新关卡不再监听端口，客户端连不回来 */
+	const FString TravelURL = TargetMap.GetLongPackageName() + TEXT("?listen");
+
+	/* 客户端必须收到「带主机地址」的目标，否则它不知道该连哪。
+	 * 用 TRAVEL_Relative：客户端会保留当前连接的 127.0.0.1:17777，只换地图名。
+	 * ?listen 是给服务器的，客户端带上没意义 */
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
-		UGameplayStatics::OpenLevelBySoftObjectPtr(this, DefaultMap);
+		if (APlayerController* PC = It->Get())
+		{
+			// 只处理远程玩家，主机自己不需要
+			if (PC->GetNetConnection() != nullptr)
+			{
+				PC->ClientTravel(TargetMap.GetLongPackageName(), TRAVEL_Relative);
+			}
+		}
 	}
+
+	/* bAbsolute 必须是 false。TRAVEL_Relative 会把当前的 Host:Port
+	 * （PIE 下是 127.0.0.1:17777）保留到新 URL 里，ServerTravel 内部发给客户端的
+	 * NextURL.ToString() 才带得上地址。传 true 会得到没有主机的裸路径，
+	 * 客户端收到后无处可连 —— 表现就是掉回主菜单 */
+	World->ServerTravel(TravelURL, false);
 }
 
 FString AMyGameModeBase::GetMapNameFromMapAssetName(const FString& MapAssetName) const
