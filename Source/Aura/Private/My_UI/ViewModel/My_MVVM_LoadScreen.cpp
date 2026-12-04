@@ -57,6 +57,9 @@ void UMy_MVVM_LoadScreen::NewSlotButtonPressed(int32 Slot, const FString& EnterN
 	/* 出生点标记：新档一律从 GameMode 配的默认点开始 */
 	LoadSlots[Slot]->PlayerStartTag = MyGameMode->DefaultPlayerStartTag;
 
+	/* 新档固定 1 级：槽位可能被删档复用，不显式设一次会留着上一档的等级 */
+	LoadSlots[Slot]->SetLevel(1);
+
 	/* 第二步：状态改成 Taken，下面 InitializeSlot 按它广播 2 */
 	LoadSlots[Slot]->SlotStatus = EMy_SaveSlotStatus::Taken;
 
@@ -122,6 +125,7 @@ void UMy_MVVM_LoadScreen::DeleteButtonPressed()
 	/* 状态回 Vacant，InitializeSlot 按它切回空档页 */
 	SelectedSlot->SlotStatus = EMy_SaveSlotStatus::Vacant;
 	SelectedSlot->SetPlayerName(FString());
+	SelectedSlot->SetLevel(1);
 	SelectedSlot->InitializeSlot();
 
 	/* 它现在又是空档了，按钮恢复可点 */
@@ -144,6 +148,7 @@ void UMy_MVVM_LoadScreen::LoadData()
 		LoadSlot.Value->SlotStatus = LoadScreenSaveGame->SlotStatus;
 		LoadSlot.Value->SetPlayerName(LoadScreenSaveGame->PlayerName);
 		LoadSlot.Value->SetMapName(LoadScreenSaveGame->MapName);
+		LoadSlot.Value->SetLevel(LoadScreenSaveGame->PlayerLevel);
 		LoadSlot.Value->MapAssetName = LoadScreenSaveGame->MapAssetName;
 		LoadSlot.Value->PlayerStartTag = LoadScreenSaveGame->PlayerStartTag;
 		LoadSlot.Value->InitializeSlot();

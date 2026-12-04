@@ -22,3 +22,9 @@ void UMy_MVVM_LoadSlot::SetMapName(FString InMapName)
 	/* 和 SetPlayerName 一样：走宏才会广播，直接赋值界面不刷新 */
 	UE_MVVM_SET_PROPERTY_VALUE(MapName, InMapName);
 }
+
+void UMy_MVVM_LoadSlot::SetLevel(int32 InLevel)
+{
+	/* 同上：走宏才会广播，直接写 Level = X 界面不会刷新 */
+	UE_MVVM_SET_PROPERTY_VALUE(Level, InLevel);
+}

@@ -47,6 +47,10 @@ public:
 	void SetMapName(FString InMapName);
 	FString GetMapName() const { return MapName; }
 
+	/* 等级：新建档固定 1 级，读档时从 SaveGame 的 PlayerLevel 读回来 */
+	void SetLevel(int32 InLevel);
+	int32 GetLevel() const { return Level; }
+
 	/* 地图资产名：如 "AuraMap"，跳关时用来反查关卡资产，界面不显示所以不需要 FieldNotify */
 	UPROPERTY()
 	FString MapAssetName;
@@ -70,4 +74,9 @@ private:
 	/* 存档内容：地图显示名，绑定到槽位页的地图 TextBlock 上 */
 	UPROPERTY(BlueprintReadWrite, FieldNotify, Setter, Getter, meta=(AllowPrivateAccess="true"))
 	FString MapName;
+
+	/* 存档内容：玩家等级，绑定到槽位页的等级 TextBlock 上 */
+	/* int32 绑到 TextBlock 时蓝图侧要用 Format Text 拼成字符串 */
+	UPROPERTY(BlueprintReadWrite, FieldNotify, Setter, Getter, meta=(AllowPrivateAccess="true"))
+	int32 Level = 1;
 };

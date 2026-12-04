@@ -25,6 +25,7 @@ void AMyGameModeBase::SaveSlotData(UMy_MVVM_LoadSlot* LoadSlot)
 	LoadScreenSaveGame->MapName = LoadSlot->GetMapName();
 	LoadScreenSaveGame->MapAssetName = LoadSlot->MapAssetName;
 	LoadScreenSaveGame->PlayerStartTag = LoadSlot->PlayerStartTag;
+	LoadScreenSaveGame->PlayerLevel = LoadSlot->GetLevel();
 	LoadScreenSaveGame->SlotStatus = EMy_SaveSlotStatus::Taken;
 
 	UGameplayStatics::SaveGameToSlot(LoadScreenSaveGame, LoadSlot->SlotName, LoadSlot->SlotIndex);
