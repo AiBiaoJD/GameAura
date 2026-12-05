@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemComponent.h"
+#include "My_GameMode/My_LoadScreenSaveGame.h"  // FMy_SavedAbility
 #include "My_AuraAbilitySystemComponent.generated.h"
 
 class UMy_AbilityInfo;
@@ -41,6 +42,12 @@ public:
 	void AddCharacterPassiveAbilitiesFromASC(const TArray<TSubclassOf<UGameplayAbility>>& StartupPassiveAbility);
 	bool bStartupAbilityGiven = false;
 
+	/* 技能存档：把当前 ASC 上的技能压成 Tag 列表 / 按 Tag 列表重建
+	 * AlwaysGivenPassives = 开局直授的常驻被动（ListenForEvent 这类没有 AbilityTag、不进存档），
+	 * 读档时补上；存档里已经恢复过的不重复给（GAS 不去重，给两次就是双倍效果） */
+	void SaveAbilitiesTo(TArray<FMy_SavedAbility>& OutSavedAbilities);
+	void AddCharacterAbilitiesFromSaveData(const TArray<FMy_SavedAbility>& SavedAbilities, const TArray<TSubclassOf<UGameplayAbility>>& AlwaysGivenPassives);
+
 	// PlayerController激活能力
 	void AbilityInputTagPressed(const FGameplayTag InputTag);
 	void AbilityInputTagHeld(const FGameplayTag InputTag);
@@ -75,7 +82,7 @@ public:
 
 	// ---- 修改（内部都会 MarkAbilitySpecDirty，保证复制到客户端）----
 	// 清掉这个技能占的槽位
-	void ClearSlot(FGameplayAbilitySpec* AbilitySpec);
+	void ClearSlot(FGameplayAbilitySpec* AbilitySpec, bool bResetStatus = true);
 	// 把技能换到指定槽位（先清旧槽，再写新槽）
 	void AssignSlotToAbility(FGameplayAbilitySpec& AbilitySpec, const FGameplayTag& Slot);
 

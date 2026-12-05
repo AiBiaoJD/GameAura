@@ -184,9 +184,10 @@ protected:
 	UPROPERTY(visibleAnywhere)
 	TObjectPtr<USceneComponent> EffectAttachComponent;
 
-private:
+protected:
 	/* 这些变量刚好没被Enemy使用,只是给Aura的
-	 * Enemy的设置在UMy_CharacterClassInfo这里DataAsset 
+	 * Enemy的设置在UMy_CharacterClassInfo这里DataAsset
+	 * protected：AAura_Character 读档时要读这两批，判断哪些常驻能力需要重新给
 	 */
 	UPROPERTY(EditAnywhere, Category = "My_Character|Aura|Abilities", meta = (ToolTip = "【仅玩家 Aura】进关卡时自动授予的技能。敌人走 My_CharacterClassInfo 的 StartupAbilities，不读这里。"))
 	TArray<TSubclassOf<UGameplayAbility>> StartupAbility;
@@ -194,6 +195,7 @@ private:
 	UPROPERTY(EditAnywhere, Category = "My_Character|Aura|Abilities", meta = (ToolTip = "【仅玩家 Aura】开局直授的被动技能。"))
 	TArray<TSubclassOf<UGameplayAbility>> StartupPassiveAbility;
 
+private:
 	UPROPERTY(EditAnywhere, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】受击蒙太奇。敌人必须配；玩家可以留空。"))
 	TObjectPtr<UAnimMontage> HitReactMontage;
 };

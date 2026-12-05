@@ -23,6 +23,9 @@ void UMy_PassiveNiagaraComponent::BeginPlay()
 	if (AuraASC)
 	{
 		AuraASC->OnActivatePassiveAbility.AddUObject(this, &UMy_PassiveNiagaraComponent::OnPassiveActivate);
+		// 技能给完那一刻再对一次账：晚加入的客户端收不到出生时那条 Multicast
+		CachedASC = AuraASC;
+		AuraASC->OnAbilityGiven.AddUObject(this, &UMy_PassiveNiagaraComponent::OnAbilitiesGiven);
 		ActivateIfEquipped(AuraASC);
 	}
 	else if (CombatInterface)
@@ -32,6 +35,8 @@ void UMy_PassiveNiagaraComponent::BeginPlay()
 			if (UMy_AuraAbilitySystemComponent* InAuraASC = Cast<UMy_AuraAbilitySystemComponent>(InASC))
 			{
 				InAuraASC->OnActivatePassiveAbility.AddUObject(this, &UMy_PassiveNiagaraComponent::OnPassiveActivate);
+				CachedASC = InAuraASC;
+				InAuraASC->OnAbilityGiven.AddUObject(this, &UMy_PassiveNiagaraComponent::OnAbilitiesGiven);
 				ActivateIfEquipped(InAuraASC);
 			}
 		});
@@ -51,6 +56,11 @@ void UMy_PassiveNiagaraComponent::ActivateIfEquipped(UMy_AuraAbilitySystemCompon
 	{
 		Activate();
 	}
+}
+
+void UMy_PassiveNiagaraComponent::OnAbilitiesGiven()
+{
+	ActivateIfEquipped(CachedASC.Get());
 }
 
 void UMy_PassiveNiagaraComponent::OnPassiveActivate(const FGameplayTag& AbilityTags, bool bActivate)

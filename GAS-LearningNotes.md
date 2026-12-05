@@ -19004,3 +19004,570 @@ void AMy_AuraPlayerState::ClientNotifyLevelUp_Implementation(int32 NewLevel)
 > **委托是某个对象身上的订阅者数组。服务器对 A 广播，只有订阅了 A 的人能听到。客户端的 WidgetController 订阅的是 B，所以听不到 A。RPC 的作用是让服务器直接在 B 身上喊一声。**
 
 **委托是本地事件，永远不跨机器。跨机器传「原因」，只有 RPC 一条路；跨机器传「值」，走属性复制。**
+
+---
+
+## 一百零三、技能存档：只存 Tag，不存 Spec（★）
+
+### 103.1 为什么不能把 `FGameplayAbilitySpec` 存下来
+
+`FGameplayAbilitySpec` 长这样（简化）：
+
+```cpp
+struct FGameplayAbilitySpec
+{
+	FGameplayAbilitySpecHandle Handle;          // 运行时分配的整数 ID
+	TObjectPtr<UGameplayAbility> Ability;       // 进程内的对象指针
+	int32 Level;
+	FGameplayTagContainer DynamicAbilityTags;   // 槽位 / 状态
+	FGameplayAbilityActivationInfo ActivationInfo;
+	uint8 ActiveCount;
+	bool RemoveAfterActivation;
+	// ...
+};
+```
+
+里面有两样东西**天生不可能跨进程、跨启动存活**：
+
+| 字段 | 性质 | 存了会怎样 |
+|---|---|---|
+| `Handle` | ASC 内部数组下标式的自增 ID | 重启后重新从 0 开始分配，旧 Handle 指向别的技能 |
+| `Ability` | 内存里的对象指针 | 下次启动地址完全不一样，反序列化出来是野指针 |
+| `ActivationInfo` | 当前这一帧的预测窗口信息 | 只在一帧内有意义 |
+
+**Spec 是「运行时对象」，不是「配置数据」。** 存档要存的是配置，不是对象。
+
+### 103.2 存哪 4 个字段，每个从哪来
+
+```cpp
+USTRUCT()
+struct FMy_SavedAbility
+{
+	GENERATED_BODY()
+
+	UPROPERTY() FGameplayTag AbilityTag    = FGameplayTag();  // My_Abilities.Fire.FireBolt
+	UPROPERTY() FGameplayTag AbilitySlot   = FGameplayTag();  // InputTag.LMB，没装配就是空
+	UPROPERTY() FGameplayTag AbilityStatus = FGameplayTag();  // Eligible / Unlocked / Equipped
+	UPROPERTY() int32        AbilityLevel  = 1;
+};
+```
+
+| 字段 | 保存时从哪读 | 读档时塞回哪 |
+|---|---|---|
+| `AbilityTag` | `GetAbilityTagFromAbilitySpec()`（扫 `Spec.Ability->AbilityTags` 找 `My_Abilities.*`） | 反查 `AbilityInfo` 拿 Class |
+| `AbilitySlot` | `GetInputTagFromAbilitySpec()`（扫 `DynamicAbilityTags` 找 `InputTag.*`） | `Spec.DynamicAbilityTags.AddTag()` |
+| `AbilityStatus` | `GetStatusTagFromAbilitySpec()`（扫 `DynamicAbilityTags` 找 `My_Abilities.Status.*`） | 同上 |
+| `AbilityLevel` | `AbilitySpec.Level` | `FGameplayAbilitySpec(Class, Level)` |
+
+四个都是**值**，不是引用。这是能落盘的前提。
+
+### 103.3 `AbilityInfo` 是唯一真相源
+
+```
+存档里的 Tag ──反查──> DA_AbilityInfo ──> AbilityClass
+```
+
+为什么不在存档里直接存 `TSubclassOf<UGameplayAbility>`？技术上可行（UClass 路径能序列化），但会带来两个问题：
+
+1. **改技能表，旧存档不跟着变。** 你把火球术换成火墙术，旧存档还指着旧类。
+2. **存档和 DataAsset 会互相打脸。** 谁说了算？两份数据没有主次。
+
+只存 Tag，读档时现场查表 —— **DataAsset 永远是唯一真相源，存档只是「玩家拥有哪些、什么状态」的清单**。
+
+代价是：AbilityInfo 里删掉的技能，旧存档里那条会被跳过（`TryFindAbilityInfoFromTag` 返回 false），静默丢失。这是可接受的降级。
+
+### 103.4 保存时的两道过滤
+
+```cpp
+void UMy_AuraAbilitySystemComponent::SaveAbilitiesTo(TArray<FMy_SavedAbility>& OutSavedAbilities)
+{
+	OutSavedAbilities.Reset();
+
+	const UMy_AbilityInfo* AbilityInfo = UMy_AuraAbilitySystemLibrary::GetAbilityInfo(GetAvatarActor());
+	if (!AbilityInfo) return;
+
+	FScopedAbilityListLock ActiveScopeLock(*this);          // 遍历期间锁住列表
+	for (const FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
+	{
+		const FGameplayTag AbilityTag = GetAbilityTagFromAbilitySpec(AbilitySpec);
+		if (!AbilityTag.IsValid()) continue;                // ← 过滤 ①
+
+		FMy_AuraAbilityInfo Info;
+		if (!AbilityInfo->TryFindAbilityInfoFromTag(AbilityTag, Info) || !Info.AbilityClass) continue;  // ← 过滤 ②
+
+		FMy_SavedAbility Saved;
+		Saved.AbilityTag    = AbilityTag;
+		Saved.AbilitySlot   = GetInputTagFromAbilitySpec(AbilitySpec);
+		Saved.AbilityStatus = GetStatusTagFromAbilitySpec(AbilitySpec);
+		Saved.AbilityLevel  = AbilitySpec.Level;
+		OutSavedAbilities.Add(Saved);
+	}
+}
+```
+
+| 过滤 | 拦掉谁 | 为什么要拦 |
+|---|---|---|
+| ① 没有 `My_Abilities.*` Tag | `ListenForEvent` 类常驻被动（ManaSiphon 那种 GE 监听） | 它们不是「玩家资产」，每次进关卡由 `StartupPassiveAbility` 重新给，存下来反而会在读档时给两遍 |
+| ② AbilityInfo 查不到 | 数据表里已删除的技能 | 读档时换不回 Class，存了也没用 |
+
+注意 `TryFindAbilityInfoFromTag` 是新加的「查不到不报错」版本，原来那个 `FindAbilityInfoFromTag` 会 `UE_LOG(Error)`。存档遍历里出现「查不到」是正常情况（比如没 Tag 的常驻能力），不该刷错误日志。
+
+### 103.5 读档重建的五步
+
+```cpp
+void UMy_AuraAbilitySystemComponent::AddCharacterAbilitiesFromSaveData(
+	const TArray<FMy_SavedAbility>& SavedAbilities,
+	const TArray<TSubclassOf<UGameplayAbility>>& AlwaysGivenPassives)
+{
+	UMy_AbilityInfo* AbilityInfo = UMy_AuraAbilitySystemLibrary::GetAbilityInfo(GetAvatarActor());
+	if (!AbilityInfo) return;
+
+	const FMy_AuraGameplayTags& GameplayTags = FMy_AuraGameplayTags::GetInstance();
+	TSet<UClass*> GivenClasses;                    // ← 第 2 步：去重表
+
+	for (const FMy_SavedAbility& Saved : SavedAbilities)
+	{
+		// ① Tag → Class
+		FMy_AuraAbilityInfo Info;
+		if (!AbilityInfo->TryFindAbilityInfoFromTag(Saved.AbilityTag, Info) || !Info.AbilityClass) continue;
+		if (GivenClasses.Contains(Info.AbilityClass.Get())) continue;
+		GivenClasses.Add(Info.AbilityClass.Get());
+
+		// ② 造 Spec，把 Tag 打回去
+		FGameplayAbilitySpec AbilitySpec = FGameplayAbilitySpec(Info.AbilityClass, FMath::Max(1, Saved.AbilityLevel));
+		if (Saved.AbilityStatus.IsValid()) AbilitySpec.DynamicAbilityTags.AddTag(Saved.AbilityStatus);
+		if (Saved.AbilitySlot.IsValid())   AbilitySpec.DynamicAbilityTags.AddTag(Saved.AbilitySlot);
+
+		const bool bPassive  = Info.AbilityType.MatchesTagExact(GameplayTags.My_Abilities_Type_Passive);
+		bool bEquipped = Saved.AbilityStatus.MatchesTagExact(GameplayTags.My_Abilities_Status_Equipped);
+
+		// ③ 老存档兜底
+		if (bEquipped && !Saved.AbilitySlot.IsValid())
+		{
+			bEquipped = false;
+			AbilitySpec.DynamicAbilityTags.RemoveTag(GameplayTags.My_Abilities_Status_Equipped);
+			AbilitySpec.DynamicAbilityTags.AddTag(GameplayTags.My_Abilities_Status_Unlocked);
+		}
+
+		// ④ 按类型分流
+		if (bPassive && bEquipped)
+		{
+			const FGameplayAbilitySpecHandle Handle = GiveAbility(AbilitySpec);
+			TryActivateAbility(Handle);
+			MulticastActivatePassiveEffect(Saved.AbilityTag, true);   // 客户端靠它点亮
+		}
+		else
+		{
+			GiveAbility(AbilitySpec);
+		}
+	}
+
+	// ⑤ 补常驻被动 + 置位广播
+	TArray<TSubclassOf<UGameplayAbility>> PassivesToGive;
+	for (const TSubclassOf<UGameplayAbility>& PassiveClass : AlwaysGivenPassives)
+	{
+		if (PassiveClass && !GivenClasses.Contains(PassiveClass.Get()))
+		{
+			PassivesToGive.Add(PassiveClass);
+		}
+	}
+	AddCharacterPassiveAbilitiesFromASC(PassivesToGive);
+
+	bStartupAbilityGiven = true;
+	OnAbilityGiven.Broadcast();
+}
+```
+
+| 步 | 干什么 | 不做会怎样 |
+|---|---|---|
+| ① | Tag → Class | 不知道要给哪个技能 |
+| ② | 造 Spec、把状态和槽位 Tag 打回去 | 技能是给了，但 SpellMenu 全显示 Locked，槽位全空 |
+| ③ | 纠正「Equipped 但没槽位」的脏数据 | 一个没槽的技能被当成装备中，光环会误点亮 |
+| ④ | 被动+装备 → 激活并广播特效；其余 → 只给不激活 | 被动光环读档后不亮 |
+| ⑤ | 补常驻被动 + 置位广播 | 常驻能力（ManaSiphon 之类）缺失；UI 和被动组件不知道「可以遍历技能了」 |
+
+### 103.6 GAS 的 `GiveAbility` 不去重
+
+```cpp
+// AbilitySystemComponent_Abilities.cpp
+FGameplayAbilitySpecHandle UAbilitySystemComponent::GiveAbility(const FGameplayAbilitySpec& AbilitySpec)
+{
+	// 直接追加，不检查是否已存在
+	ActivatableAbilities.Items.Add(AbilitySpec);
+	// ...
+}
+```
+
+**同一个技能给两次 = 两条 Spec = 能激活两次 = 伤害翻倍、冷却两份、特效两层。**
+
+所以 `RestoreAbilities()` 必须是「二选一」，不能「先给开局的再补存档的」：
+
+```cpp
+void AAura_Character::RestoreAbilities()
+{
+	if (!HasAuthority()) return;
+	if (bAbilitiesRestored) return;      // PossessedBy 可能被再触发
+	bAbilitiesRestored = true;
+
+	UMy_AuraAbilitySystemComponent* AuraASC = Cast<UMy_AuraAbilitySystemComponent>(AbilitySystemComponent);
+	if (!AuraASC) return;
+
+	const UMy_LoadScreenSaveGame* SaveData = GetInGameSaveData();
+
+	/* 老存档（这个功能加之前存的）SavedAbilities 是空的 → 退回开局那批 */
+	if (SaveData && !SaveData->bFirstTimeLoadIn && SaveData->SavedAbilities.Num() > 0)
+	{
+		AuraASC->AddCharacterAbilitiesFromSaveData(SaveData->SavedAbilities, StartupPassiveAbility);
+		return;                          // ← 走了存档路就 return，不再给开局那批
+	}
+
+	AddCharacterAbilities();
+}
+```
+
+`TSet<UClass*> GivenClasses` 的作用是另一个维度：防**存档内部**重复。存档文件被手工改过、或者早期 bug 写过两条同技能记录时，同一个 Class 只给一次。
+
+> `TSet::Add` 本身就会去重，所以「`Contains` + `Add`」看着冗余。但这里的目的是「**拦住后面的 `GiveAbility`**」，容器去重拦不住后续语句。要单次查找可以写成：
+> ```cpp
+> bool bAlreadyInSet = false;
+> GivenClasses.Add(Info.AbilityClass.Get(), &bAlreadyInSet);
+> if (bAlreadyInSet) continue;
+> ```
+
+### 103.7 老存档兜底与脏数据兜底
+
+| 兜底 | 触发条件 | 处理 |
+|---|---|---|
+| 老存档 | `SavedAbilities.Num() == 0` | 退回 `AddCharacterAbilities()`，不至于空手进游戏 |
+| 脏状态 | `Status == Equipped` 但没有 `AbilitySlot` | 降回 `Unlocked` |
+
+第二种是换槽 bug 的遗留产物：技能被顶掉槽位，`Equipped` Tag 却没被清掉。读进来如果照搬，会得到一个「没槽位却算装备中」的技能 —— 光环会误点亮，SpellMenu 显示也不对。
+
+### 103.8 一句话总结
+
+> **Spec 是运行时对象（Handle、指针、激活状态），存档只能存值（Tag、等级）。读档时用 Tag 去 AbilityInfo 反查 Class 现场重建 Spec。因为 `GiveAbility` 不去重，重建路径必须和开局路径严格二选一。**
+
+---
+
+## 一百零四、`RemoveAfterActivation`：被动「显示 Locked」的真正根因（★）
+
+### 104.1 症状
+
+复现步骤：
+
+1. 新建存档，进游戏，打怪升级解锁两个被动
+2. 把红色被动装进红色槽 → 存档 → 退出
+3. 再进这个存档 → 把黄色被动装到红色槽（红色被顶掉）
+4. 存档点保存 → 打开 SpellMenu
+5. **红色被动显示 Locked，点不动，也装不回去**
+
+### 104.2 我误判了两次
+
+| 轮次 | 我的判断 | 改动 | 结果 |
+|---|---|---|---|
+| 第 1 轮 | `ClearSlot` 没把被顶掉的技能降级 | 加「当前是 Equipped 才降 Unlocked」 | 无效 |
+| 第 2 轮 | 被动 GA 的 `EndAbility` 先清掉了状态 Tag，导致条件判断失效 | 改成无条件降级 | 无效 |
+| **真正根因** | **Spec 被引擎整个删掉了** | 换 `GiveAbility` + `TryActivateAbility` | ✅ 修好 |
+
+前两轮都在修「状态 Tag 对不对」，但问题根本不在 Tag —— **对象已经不在了**。
+
+### 104.3 引擎源码：`GiveAbilityAndActivateOnce` 埋的雷
+
+```cpp
+// AbilitySystemComponent_Abilities.cpp:319 附近
+FGameplayAbilitySpecHandle UAbilitySystemComponent::GiveAbilityAndActivateOnce(FGameplayAbilitySpec& AbilitySpec)
+{
+	// ...
+	Spec->RemoveAfterActivation = true;      // ← 埋雷
+	// ...
+}
+```
+
+```cpp
+// AbilitySystemComponent_Abilities.cpp:1046 附近
+void UAbilitySystemComponent::NotifyAbilityEnded(FGameplayAbilitySpecHandle Handle, UGameplayAbility* Ability, bool bWasCancelled)
+{
+	// ...
+	if (Spec->RemoveAfterActivation && !Spec->IsActive())
+	{
+		ClearAbility(Handle);                // ← 引爆：Spec 从数组里删掉
+	}
+}
+```
+
+完整链路：
+
+```
+GiveAbilityAndActivateOnce
+  └─ Spec->RemoveAfterActivation = true
+        ↓
+被动 GA 被顶掉槽位 → EndAbility()
+        ↓
+NotifyAbilityEnded
+  └─ RemoveAfterActivation && !IsActive() → ClearAbility(Handle)
+        ↓
+Spec 从 ActivatableAbilities 消失
+        ↓
+SpellMenu 里 GetSpecFromAbilityTag 返回 nullptr
+  └─ !bSpecValid → 显示 Locked
+```
+
+**名字已经很诚实了：`GiveAbilityAndActivateOnce` = 「给一次，激活一次，然后别留着了」。** 它是给「一次性技能」设计的（比如发射一个投射物就结束的），不适合常驻被动。
+
+### 104.4 为什么只有「读档后」才出事
+
+| 技能来源 | 用的函数 | `RemoveAfterActivation` | 被顶掉槽位后 |
+|---|---|---|---|
+| 新建档升级解锁 | `UpdateAbilityStatuses` → `GiveAbility` | `false` | Spec 留着，降级 Unlocked ✅ |
+| 读档重建 | `AddCharacterAbilitiesFromSaveData` → `GiveAbilityAndActivateOnce` | **`true`** | **Spec 被删 ❌** |
+
+所以这个 bug 潜伏了很久 —— 只有「读档 → 换槽」这条路径才会踩到。新建档怎么折腾都没事。
+
+### 104.5 修复
+
+两处都改成「给 + 手动激活」：
+
+```cpp
+// AddCharacterAbilitiesFromSaveData 里
+if (bPassive && bEquipped)
+{
+	/* 不能用 GiveAbilityAndActivateOnce：它会打 RemoveAfterActivation，
+	 * 被动被顶掉槽位 EndAbility 时 Spec 会被引擎删掉（表现为 SpellMenu 变 Locked）。
+	 * 特效仍走 Multicast，客户端靠它点亮 */
+	const FGameplayAbilitySpecHandle Handle = GiveAbility(AbilitySpec);
+	TryActivateAbility(Handle);
+	MulticastActivatePassiveEffect(Saved.AbilityTag, true);
+}
+```
+
+```cpp
+// AddCharacterPassiveAbilitiesFromASC 里（常驻被动，同样问题）
+const FGameplayAbilitySpecHandle Handle = GiveAbility(AbilitySpec);
+TryActivateAbility(Handle);
+```
+
+`GiveAbility` + `TryActivateAbility` 和 `GiveAbilityAndActivateOnce` 的唯一实质区别就是**不打 `RemoveAfterActivation` 标记**。激活效果一样。
+
+### 104.6 连带修复：UI 不知道技能被降级了
+
+`ServerEquipAbility` 顶掉占用者时，只清了槽、停了特效，但**没告诉 UI**：
+
+```cpp
+if (FGameplayAbilitySpec* Occupant = GetSpecWithSlot(Slot))
+{
+	const FGameplayTag OccupantTag = GetAbilityTagFromAbilitySpec(*Occupant);
+	const int32 OccupantLevel = Occupant->Level;
+
+	if (IsPassiveAbility(*Occupant))
+	{
+		MulticastActivatePassiveEffect(OccupantTag, false);
+		OnDeactivatePassiveAbility.Broadcast(OccupantTag);
+	}
+	ClearSlot(Occupant);
+
+	/* 被顶掉的技能现在是 Unlocked 了，必须告诉 UI。
+	 * 不通知的话技能球会停在"已装备"，而且存档后再读档才暴露问题 */
+	if (OccupantTag.IsValid())
+	{
+		ClientUpdateAbilityStatus(OccupantTag, GameplayTags.My_Abilities_Status_Unlocked, OccupantLevel);
+	}
+}
+```
+
+注意 `OccupantTag` / `OccupantLevel` 必须在 `ClearSlot` **之前**取。`ClearSlot` 会改 `DynamicAbilityTags`，虽然不影响 `AbilityTag`（那是 `Spec.Ability->AbilityTags` 上的），但先取更安全 —— 万一以后 `ClearSlot` 内部又加了清理逻辑。
+
+### 104.7 教训：看到「Locked」先分两种情况
+
+| 现象 | 可能原因 | 怎么区分 |
+|---|---|---|
+| 显示 Locked | ① 状态 Tag 不对（Eligible / 缺失） | `GetSpecFromAbilityTag` 能拿到 Spec → 查 `DynamicAbilityTags` |
+| 显示 Locked | ② **Spec 根本不存在** | `GetSpecFromAbilityTag` 返回 `nullptr` |
+
+**先确认对象在不在，再查属性对不对。**
+
+我前两轮直接跳到「属性对不对」，白改了两遍。正确的第一步应该是：
+
+```
+在 GetSpecFromAbilityTag 里打一行日志：找到了没有？
+```
+
+一行日志就能省两轮误判。
+
+### 104.8 顺带补的防御
+
+`GetSpecFromAbilityTag` 里加判空：
+
+```cpp
+for (FGameplayAbilitySpec& Spec : GetActivatableAbilities())
+{
+	// 客户端的技能类可能还没复制过来，这时 Ability 是空指针
+	if (!Spec.Ability) continue;
+	...
+}
+```
+
+客户端 `ActivatableAbilities` 是复制过来的，`Spec.Ability`（UClass 指针）可能还没到，`Spec.Ability.Get()->AbilityTags` 会崩。
+
+### 104.9 一句话总结
+
+> **`GiveAbilityAndActivateOnce` 会给 Spec 打 `RemoveAfterActivation`，技能一结束就被引擎删掉。它只适合一次性技能，常驻被动必须用 `GiveAbility` + `TryActivateAbility`。SpellMenu 显示 Locked 有两种原因 —— 状态不对，或者对象没了，先查后者。**
+
+---
+
+## 一百零五、check-then-subscribe 与「丢失唤醒」（★）
+
+### 105.1 症状
+
+主机玩家装配了被动光环，主机屏幕上正常。客户端屏幕上，主机角色**没有光环特效**。
+
+打日志确认：
+
+```
+LogTemp: Warning: [Passive] Multicast My_Abilities.Passive.ManaSiphon -> 1, NetMode=2
+LogTemp: Warning: [Passive] Multicast My_Abilities.Passive.HaloOfProtection -> 1, NetMode=2
+```
+
+`NetMode=2` 是 ListenServer，**只有主机打出了这条日志，客户端一条都没有**。
+
+结论：不是「RPC 到了客户端但没处理」，而是 **RPC 根本没到客户端**。
+
+### 105.2 为什么没到：客户端还没订阅
+
+被动特效的链路是「委托 → 组件」，而委托是**广播一次就过去**的：
+
+```cpp
+// ASC 广播
+OnPassiveActivate.Broadcast(AbilityTag, bActivate);
+
+// 被动组件订阅
+AuraASC->OnPassiveActivate.AddUObject(this, &UMy_PassiveNiagaraComponent::OnPassiveActivate);
+```
+
+如果广播的时候订阅者还没绑上，这次通知就**永久丢失**了 —— 委托不会「记住上次广播过什么」。
+
+### 105.3 两条时序，都会丢
+
+**时序 A：客户端先连，主机后读档**
+
+```
+t0  客户端连接 → 客户端生成主机的 Aura_Character（复制品）
+t1  客户端 BeginPlay → 被动组件订阅 OnPassiveActivate ✅
+t2  客户端 BeginPlay 检查 bStartupAbilityGiven == false
+    → guard 拦住，不激活（正确，技能确实还没给）
+t3  主机读档完成 → 服务器 GiveAbility → Multicast RPC
+t4  ⚠️ RPC 走的是「服务器 → 有权限的客户端」，但客户端此时……
+```
+
+实际上 A 的问题是：`Multicast` 在服务器执行时，客户端的角色对象可能还没被创建 / 还没 BeginPlay，RPC 找不到接收者就丢了。
+
+**时序 B：主机先读档，客户端后进**
+
+```
+t0  主机读档完成 → Multicast RPC（此时没有客户端，广播给空气）
+t1  客户端连接
+t2  客户端 BeginPlay → 订阅 OnPassiveActivate
+t3  客户端检查 bStartupAbilityGiven
+    → 这个是复制变量吗？不是 —— 客户端的是默认值 false
+    → guard 拦住，不激活
+```
+
+两条时序都是同一个病：**事件发生在订阅之前。**
+
+### 105.4 这是通用问题：丢失唤醒（lost wakeup）
+
+经典并发问题，两个线程：
+
+```
+线程 A（生产者）             线程 B（消费者）
+  flag = true;
+  cond.Signal();  ────X────>   if (flag) { ... }     // 信号先到，还没 wait
+                               cond.Wait();           // 等一个永远不会再来的信号
+```
+
+`Signal` 在 `Wait` 之前发出，消费者永远等下去。**单线程游戏代码里同样存在，只是「线程」换成了「对象生命周期」和「网络时序」。**
+
+### 105.5 解法：bool + 委托，两个都要
+
+| 只有 bool | 只有委托 | 两者配合 |
+|---|---|---|
+| 能防止「技能还没给就激活」<br>但「技能给了之后」没人叫它 | 能收到「以后」的通知<br>但「之前」发生的永远收不到 | 先查 bool 决定**现在**要不要做<br>同时订阅委托等**以后**的通知 |
+
+这就是 **check-then-subscribe**（先检查，再订阅）：
+
+```cpp
+void UMy_PassiveNiagaraComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (UMy_AuraAbilitySystemComponent* AuraASC = ...)
+	{
+		CachedASC = AuraASC;
+
+		// ① subscribe：以后技能给了会叫我
+		AuraASC->OnAbilityGiven.AddUObject(this, &UMy_PassiveNiagaraComponent::OnAbilitiesGiven);
+
+		// ② check：技能可能已经给了（晚到者场景），现在就试一次
+		ActivateIfEquipped(AuraASC);
+	}
+}
+
+void UMy_PassiveNiagaraComponent::OnAbilitiesGiven()
+{
+	ActivateIfEquipped(CachedASC.Get());
+}
+```
+
+`ActivateIfEquipped` 内部还有 `bStartupAbilityGiven` 的 guard：
+
+```cpp
+void UMy_PassiveNiagaraComponent::ActivateIfEquipped(UMy_AuraAbilitySystemComponent* AuraASC)
+{
+	if (!AuraASC) return;
+	if (!AuraASC->bStartupAbilityGiven) return;    // ← guard 不能删
+
+	FGameplayAbilitySpec* Spec = AuraASC->GetSpecFromAbilityTag(AbilityTag);
+	if (!Spec) return;
+	if (!Spec->DynamicAbilityTags.HasTagExact(SlotTag)) return;
+	// 点亮
+}
+```
+
+**两层的分工：**
+
+| 层 | 位置 | 作用 |
+|---|---|---|
+| bool guard | `ActivateIfEquipped` 开头 | 「技能列表可能还没准备好」时直接放弃，不做事 |
+| 委托订阅 | `BeginPlay` | 「列表准备好了」那一刻再叫我一次 |
+
+### 105.6 为什么 guard 不能删
+
+我一度想过「既然订阅了，guard 就没用了，删掉吧」。**不能删**，原因在 `GetSpecFromAbilityTag`：
+
+```cpp
+for (FGameplayAbilitySpec& Spec : GetActivatableAbilities())
+{
+	if (!Spec.Ability) continue;                    // 这个判空是后补的
+	for (const FGameplayTag& Tag : Spec.Ability.Get()->AbilityTags)
+```
+
+`ActivatableAbilities` 在客户端是**复制**来的。复制过程中会出现「Spec 条目到了，但 `Spec.Ability`（UClass 指针）还是空」的中间态。此时遍历技能列表就是在踩空指针。
+
+`bStartupAbilityGiven` 的真正含义不是「技能给了没」，而是 **「技能列表可以安全遍历了」**。它同时挡住了两种情况：技能没给、技能给了但类还没到。
+
+### 105.7 这个模式在哪见过
+
+同样的「bool + 委托成对」在本项目里出现好几次：
+
+| 位置 | bool | 委托 |
+|---|---|---|
+| 被动 Niagara 组件 | `bStartupAbilityGiven` | `OnAbilityGiven` |
+| WidgetController 初始化 | `bInitialized`（缓存是否填过） | `OnPlayerStateChanged` 等广播 |
+| SpellMenu 首次打开 | `bFirstTimeOpen` | `OnAbilityStatusChanged` |
+| 存档点 | `bDefaultAttributesApplied` | —— |
+
+**规律：只要「数据准备好了」这个事件可能早于「订阅者创建」，就需要一对 bool + 委托。**
+
+### 105.8 一句话总结
+
+> **委托不记事 —— 广播那一刻没订阅就永久丢失。要接住「可能已经发生过」的事件，必须 bool 记录「发生过没有」（用于晚到者补做）+ 委托接「以后还会发生」（用于正常时序）。两者缺一不可。**
+

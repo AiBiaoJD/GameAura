@@ -1,4 +1,4 @@
-// Copyright ABiao
+﻿// Copyright ABiao
 
 #pragma once
 
@@ -52,6 +52,9 @@ class AURA_API UMy_AbilityInfo : public UDataAsset
 
 public:
 	FMy_AuraAbilityInfo FindAbilityInfoFromTag(const FGameplayTag& AbilityTag) const;
+
+	/* 查不到就返回 false 且不报错：读档时存档里可能留着已删除 / 已改名的技能 Tag */
+	bool TryFindAbilityInfoFromTag(const FGameplayTag& AbilityTag, FMy_AuraAbilityInfo& OutInfo) const;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
 	TArray<FMy_AuraAbilityInfo> AbilityInformation;

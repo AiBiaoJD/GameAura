@@ -58,12 +58,22 @@ protected:
 	 * 只在服务器 PossessedBy 里调一次，客户端靠属性复制 */
 	void LoadProgress();
 
+	/* 取当前存档。存档只属于主机玩家，客户端玩家 / 没有 GameMode 时返回 nullptr */
+	const UMy_LoadScreenSaveGame* GetInGameSaveData();
+
+	/* 技能：新游戏 / 客户端玩家给开局那批；读档按存档重建。
+	 * ⚠️ 两条路二选一 —— GAS 不去重，同时走会让同一批技能给两次 */
+	void RestoreAbilities();
+
 	/* 把存档里的四维塞进 Spec 再应用（SetByCaller，曲线表给不了任意值） */
 	void ApplyPrimaryAttributesFromSave(const UMy_LoadScreenSaveGame* SaveData) const;
 
 	/* 防重复套 GE：PossessedBy 可能被再触发一次（重新 Possess / 复用 Pawn），
 	 * GE 的 Add 不幂等，套两次主属性翻倍 */
 	bool bDefaultAttributesApplied = false;
+
+	/* 同上，防重复 GiveAbility */
+	bool bAbilitiesRestored = false;
 
 private:
 

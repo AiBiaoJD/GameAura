@@ -68,8 +68,116 @@ void UMy_AuraAbilitySystemComponent::AddCharacterPassiveAbilitiesFromASC(const T
 		// 玩家得自己把它拖进某个被动槽才会长出 InputTag。
 		// 这个状态 tag 是 ServerEquipAbility 的准入门槛（只收 Unlocked / Equipped）。
 		AbilitySpec.DynamicAbilityTags.AddTag(FMy_AuraGameplayTags::GetInstance().My_Abilities_Status_Equipped);
-		GiveAbilityAndActivateOnce(AbilitySpec);
+
+		/* 不能改用 GiveAbilityAndActivateOnce：它会给 Spec 打 RemoveAfterActivation，
+		 * 这个被动一旦被顶掉槽位 EndAbility，引擎就会把 Spec 删掉，再也装不回来 */
+		const FGameplayAbilitySpecHandle Handle = GiveAbility(AbilitySpec);
+		TryActivateAbility(Handle);
 	}
+}
+
+
+/* ================= 技能存档 =================
+ * 只存 Tag / 槽位 / 状态 / 等级，不存 Spec：
+ *   Handle、激活状态、Ability 实例都是运行时的，存了也塞不回去。
+ * 读档时拿 AbilityTag 去 AbilityInfo 换 Class —— AbilityInfo 是唯一真相源。
+ * 没有 My_Abilities.* Tag 的（ListenForEvent 这类常驻能力）不存，每次进关卡重新给。
+ * ========================================== */
+void UMy_AuraAbilitySystemComponent::SaveAbilitiesTo(TArray<FMy_SavedAbility>& OutSavedAbilities)
+{
+	OutSavedAbilities.Reset();
+
+	const UMy_AbilityInfo* AbilityInfo = UMy_AuraAbilitySystemLibrary::GetAbilityInfo(GetAvatarActor());
+	if (!AbilityInfo) return;
+
+	FScopedAbilityListLock ActiveScopeLock(*this);
+	for (const FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
+	{
+		const FGameplayTag AbilityTag = GetAbilityTagFromAbilitySpec(AbilitySpec);
+		if (!AbilityTag.IsValid()) continue;
+
+		FMy_AuraAbilityInfo Info;
+		if (!AbilityInfo->TryFindAbilityInfoFromTag(AbilityTag, Info) || !Info.AbilityClass) continue;
+
+		FMy_SavedAbility Saved;
+		Saved.AbilityTag = AbilityTag;
+		Saved.AbilitySlot = GetInputTagFromAbilitySpec(AbilitySpec);
+		Saved.AbilityStatus = GetStatusTagFromAbilitySpec(AbilitySpec);
+		Saved.AbilityLevel = AbilitySpec.Level;
+		OutSavedAbilities.Add(Saved);
+	}
+}
+
+/* 读档重建：按存档里的 Tag 换回 AbilityClass，重新 GiveAbility。
+ * ⚠️ 不能和 AddCharacterAbilitiesFromASC 同时调 —— GAS 不去重，同一批技能给两次伤害翻倍。 */
+void UMy_AuraAbilitySystemComponent::AddCharacterAbilitiesFromSaveData(const TArray<FMy_SavedAbility>& SavedAbilities, const TArray<TSubclassOf<UGameplayAbility>>& AlwaysGivenPassives)
+{
+	UMy_AbilityInfo* AbilityInfo = UMy_AuraAbilitySystemLibrary::GetAbilityInfo(GetAvatarActor());
+	if (!AbilityInfo) return;
+
+	const FMy_AuraGameplayTags& GameplayTags = FMy_AuraGameplayTags::GetInstance();
+	TSet<UClass*> GivenClasses;
+
+	for (const FMy_SavedAbility& Saved : SavedAbilities)
+	{
+		FMy_AuraAbilityInfo Info;
+		if (!AbilityInfo->TryFindAbilityInfoFromTag(Saved.AbilityTag, Info) || !Info.AbilityClass) continue;
+		// 存档脏数据：同一个技能存了两条，只给一次
+		if (GivenClasses.Contains(Info.AbilityClass.Get())) continue;
+		GivenClasses.Add(Info.AbilityClass.Get());
+
+		FGameplayAbilitySpec AbilitySpec = FGameplayAbilitySpec(Info.AbilityClass, FMath::Max(1, Saved.AbilityLevel));
+		if (Saved.AbilityStatus.IsValid())
+		{
+			AbilitySpec.DynamicAbilityTags.AddTag(Saved.AbilityStatus);
+		}
+		if (Saved.AbilitySlot.IsValid())
+		{
+			AbilitySpec.DynamicAbilityTags.AddTag(Saved.AbilitySlot);
+		}
+
+		const bool bPassive = Info.AbilityType.MatchesTagExact(GameplayTags.My_Abilities_Type_Passive);
+		bool bEquipped = Saved.AbilityStatus.MatchesTagExact(GameplayTags.My_Abilities_Status_Equipped);
+
+		/* 老存档兜底：换槽时被顶掉的技能会留下"Equipped 但没槽位"的脏状态，
+		 * 读进来纠正成 Unlocked，否则会显示成不可用、还会误点亮光环 */
+		if (bEquipped && !Saved.AbilitySlot.IsValid())
+		{
+			bEquipped = false;
+			AbilitySpec.DynamicAbilityTags.RemoveTag(GameplayTags.My_Abilities_Status_Equipped);
+			AbilitySpec.DynamicAbilityTags.AddTag(GameplayTags.My_Abilities_Status_Unlocked);
+		}
+
+		if (bPassive && bEquipped)
+		{
+			/* 不能用 GiveAbilityAndActivateOnce：它会打 RemoveAfterActivation，
+			 * 被动被顶掉槽位 EndAbility 时 Spec 会被引擎删掉（表现为 SpellMenu 变 Locked）。
+			 * 特效仍走 Multicast，客户端靠它点亮 */
+			const FGameplayAbilitySpecHandle Handle = GiveAbility(AbilitySpec);
+			TryActivateAbility(Handle);
+			MulticastActivatePassiveEffect(Saved.AbilityTag, true);
+		}
+		else
+		{
+			GiveAbility(AbilitySpec);
+		}
+	}
+
+	/* 常驻被动（ListenForEvent 这类没有 AbilityTag 的）不在存档里，读档也必须重新给；
+	 * 存档里已经恢复过的不重复给 */
+	TArray<TSubclassOf<UGameplayAbility>> PassivesToGive;
+	for (const TSubclassOf<UGameplayAbility>& PassiveClass : AlwaysGivenPassives)
+	{
+		if (PassiveClass && !GivenClasses.Contains(PassiveClass.Get()))
+		{
+			PassivesToGive.Add(PassiveClass);
+		}
+	}
+	AddCharacterPassiveAbilitiesFromASC(PassivesToGive);
+
+	/* UI 靠这个标志 + 委托决定"现在可以遍历技能了"，读档路径也要给 */
+	bStartupAbilityGiven = true;
+	OnAbilityGiven.Broadcast();
 }
 
 
@@ -359,7 +467,8 @@ bool UMy_AuraAbilitySystemComponent::IsPassiveAbility(const FGameplayAbilitySpec
  * MarkAbilitySpecDirty 标的是整个 Item，会把所有字段一起同步，所以只需调一次。 */
 void UMy_AuraAbilitySystemComponent::AssignSlotToAbility(FGameplayAbilitySpec& AbilitySpec, const FGameplayTag& Slot)
 {
-	ClearSlot(&AbilitySpec);
+	// 只是换槽，状态不动：false 防止把要搬走的技能从 Equipped 降成 Unlocked
+	ClearSlot(&AbilitySpec, false);
 	AbilitySpec.DynamicAbilityTags.AddTag(Slot);
 	MarkAbilitySpecDirty(AbilitySpec);
 }
@@ -369,6 +478,9 @@ FGameplayAbilitySpec* UMy_AuraAbilitySystemComponent::GetSpecFromAbilityTag(cons
 	FScopedAbilityListLock ActiveScopeLock(*this);
 	for (FGameplayAbilitySpec& Spec : GetActivatableAbilities())
 	{
+		// 客户端的技能类可能还没复制过来，这时 Ability 是空指针
+		if (!Spec.Ability) continue;
+
 		for (const FGameplayTag& Tag : Spec.Ability.Get()->AbilityTags)
 		{
 			if (Tag.MatchesTag(AbilityTag))
@@ -507,13 +619,23 @@ void UMy_AuraAbilitySystemComponent::ServerEquipAbility_Implementation(const FGa
 	//    旧被动还要额外通知它 EndAbility，否则光环特效 / 持续 GE 会一直挂着
 	if (FGameplayAbilitySpec* Occupant = GetSpecWithSlot(Slot))
 	{
+		const FGameplayTag OccupantTag = GetAbilityTagFromAbilitySpec(*Occupant);
+		const int32 OccupantLevel = Occupant->Level;
+
 		if (IsPassiveAbility(*Occupant))
 		{
 			//特效委托
-			MulticastActivatePassiveEffect(GetAbilityTagFromAbilitySpec(*Occupant), false);
-			OnDeactivatePassiveAbility.Broadcast(GetAbilityTagFromAbilitySpec(*Occupant));
+			MulticastActivatePassiveEffect(OccupantTag, false);
+			OnDeactivatePassiveAbility.Broadcast(OccupantTag);
 		}
 		ClearSlot(Occupant);
+
+		/* 被顶掉的技能现在是 Unlocked 了，必须告诉 UI。
+		 * 不通知的话技能球会停在"已装备"，而且存档后再读档才暴露问题 */
+		if (OccupantTag.IsValid())
+		{
+			ClientUpdateAbilityStatus(OccupantTag, GameplayTags.My_Abilities_Status_Unlocked, OccupantLevel);
+		}
 	}
 
 	// ④ 写新槽位（内部先清旧槽再 AddTag，并标脏复制）
@@ -553,7 +675,7 @@ void UMy_AuraAbilitySystemComponent::ClientEquipAbility_Implementation(const FGa
 /* 【针对 Ability】清掉这一个技能占的槽位（只删它自己的 InputTag）
 * ⚠️ DynamicAbilityTags 属于 FFastArraySerializerItem，改完必须 MarkAbilitySpecDirty，
 *    否则这次变化不会复制到客户端 —— 客户端 UI 会以为它还占着那个槽。 */
-void UMy_AuraAbilitySystemComponent::ClearSlot(FGameplayAbilitySpec* AbilitySpec)
+void UMy_AuraAbilitySystemComponent::ClearSlot(FGameplayAbilitySpec* AbilitySpec, bool bResetStatus)
 {
 	if (AbilitySpec == nullptr) return;
 
@@ -561,6 +683,17 @@ void UMy_AuraAbilitySystemComponent::ClearSlot(FGameplayAbilitySpec* AbilitySpec
 	if (!SlotTag.IsValid()) return;
 
 	AbilitySpec->DynamicAbilityTags.RemoveTag(SlotTag);
+
+	/* 被顶掉槽位的技能要降回 Unlocked：Equipped 的前提是"占着一个槽"。
+	 * 必须无条件降级 —— 被动 GA 的 EndAbility 可能已经清掉状态 Tag，
+	 * 只在"当前是 Equipped"时降会留下一个无状态的技能，SpellMenu 显示成 Locked */
+	if (bResetStatus)
+	{
+		const FMy_AuraGameplayTags& GameplayTags = FMy_AuraGameplayTags::GetInstance();
+		AbilitySpec->DynamicAbilityTags.RemoveTag(GameplayTags.My_Abilities_Status_Equipped);
+		AbilitySpec->DynamicAbilityTags.AddTag(GameplayTags.My_Abilities_Status_Unlocked);
+	}
+
 	MarkAbilitySpecDirty(*AbilitySpec);
 }
 

@@ -62,8 +62,8 @@ void AAura_Character::PossessedBy(AController* NewController)
 	// ② 数据：等级 / 属性 / 经验 / 点数（内部区分新游戏和读档）
 	LoadProgress();
 
-	// ③ 技能：开局那批（读档的技能恢复还没做，等 AddCharacterAbilitiesFromSaveData）
-	AddCharacterAbilities();
+	// ③ 技能：开局那批 / 存档那批，二选一（读档恢复走 RestoreAbilities 内部判断）
+	RestoreAbilities();
 }
 
 void AAura_Character::OnRep_PlayerState()
@@ -136,10 +136,7 @@ void AAura_Character::LoadProgress()
 		return;
 	}
 
-	AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
-	if (!MyGameMode) return;
-
-	const UMy_LoadScreenSaveGame* SaveData = MyGameMode->RetrieveInGameSaveData();
+	const UMy_LoadScreenSaveGame* SaveData = GetInGameSaveData();
 	if (!SaveData) return;
 
 	// 新游戏：和敌人一样，按职业 + 等级套曲线表
@@ -197,6 +194,42 @@ void AAura_Character::ApplyPrimaryAttributesFromSave(const UMy_LoadScreenSaveGam
 	AbilitySystemComponent->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
 }
 
+const UMy_LoadScreenSaveGame* AAura_Character::GetInGameSaveData()
+{
+	/* 存档只属于主机玩家：服务器上远程玩家的 Pawn 也会走到这里，不能让他们读到主机的档 */
+	if (!IsLocallyControlled()) return nullptr;
+
+	AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this));
+	if (!MyGameMode) return nullptr;
+
+	return MyGameMode->RetrieveInGameSaveData();
+}
+
+void AAura_Character::RestoreAbilities()
+{
+	if (!HasAuthority()) return;
+
+	/* PossessedBy 可能被再触发一次（重新 Possess / 复用 Pawn），
+	 * GAS 不去重，技能给两次就是双倍伤害 */
+	if (bAbilitiesRestored) return;
+	bAbilitiesRestored = true;
+
+	UMy_AuraAbilitySystemComponent* AuraASC = Cast<UMy_AuraAbilitySystemComponent>(AbilitySystemComponent);
+	if (!AuraASC) return;
+
+	const UMy_LoadScreenSaveGame* SaveData = GetInGameSaveData();
+
+	/* 老存档（这个功能加之前存的）SavedAbilities 是空的 → 退回开局那批，不至于空手进游戏 */
+	if (SaveData && !SaveData->bFirstTimeLoadIn && SaveData->SavedAbilities.Num() > 0)
+	{
+		AuraASC->AddCharacterAbilitiesFromSaveData(SaveData->SavedAbilities, StartupPassiveAbility);
+		return;
+	}
+
+	// 新游戏 / 客户端玩家：开局主动技能 + 开局被动一起给
+	AddCharacterAbilities();
+}
+
 void AAura_Character::SaveProgress_Implementation(const FName& CheckpointTag)
 {
 	/* 只有服务器能写盘：客户端写的是本地文件，重启就没了 */
@@ -226,6 +259,12 @@ void AAura_Character::SaveProgress_Implementation(const FName& CheckpointTag)
 	SaveData->Intelligence = UMy_AuraAttributeSet::GetIntelligenceAttribute().GetNumericValue(MyAttributeSet);
 	SaveData->Resilience = UMy_AuraAttributeSet::GetResilienceAttribute().GetNumericValue(MyAttributeSet);
 	SaveData->Vigor = UMy_AuraAttributeSet::GetVIgorAttribute().GetNumericValue(MyAttributeSet);
+
+	/* 技能：压成 Tag 列表（AbilityTag / 槽位 / 状态 / 等级），读档时靠 AbilityInfo 换回 Class */
+	if (UMy_AuraAbilitySystemComponent* AuraASC = Cast<UMy_AuraAbilitySystemComponent>(AbilitySystemComponent))
+	{
+		AuraASC->SaveAbilitiesTo(SaveData->SavedAbilities);
+	}
 
 	/* 存档里已经有真实属性了，下次进关卡不要再套一遍曲线表的默认值 */
 	SaveData->bFirstTimeLoadIn = false;
