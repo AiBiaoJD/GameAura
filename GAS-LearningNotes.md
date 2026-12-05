@@ -19412,6 +19412,7 @@ for (FGameplayAbilitySpec& Spec : GetActivatableAbilities())
 
 > **`GiveAbilityAndActivateOnce` 会给 Spec 打 `RemoveAfterActivation`，技能一结束就被引擎删掉。它只适合一次性技能，常驻被动必须用 `GiveAbility` + `TryActivateAbility`。SpellMenu 显示 Locked 有两种原因 —— 状态不对，或者对象没了，先查后者。**
 
+
 ---
 
 ## 一百零五、check-then-subscribe 与「丢失唤醒」（★）
@@ -19431,60 +19432,84 @@ LogTemp: Warning: [Passive] Multicast My_Abilities.Passive.HaloOfProtection -> 1
 
 结论：不是「RPC 到了客户端但没处理」，而是 **RPC 根本没到客户端**。
 
-### 105.2 为什么没到：客户端还没订阅
-
-被动特效的链路是「委托 → 组件」，而委托是**广播一次就过去**的：
-
-```cpp
-// ASC 广播
-OnPassiveActivate.Broadcast(AbilityTag, bActivate);
-
-// 被动组件订阅
-AuraASC->OnPassiveActivate.AddUObject(this, &UMy_PassiveNiagaraComponent::OnPassiveActivate);
-```
-
-如果广播的时候订阅者还没绑上，这次通知就**永久丢失**了 —— 委托不会「记住上次广播过什么」。
-
-### 105.3 两条时序，都会丢
-
-**时序 A：客户端先连，主机后读档**
+### 105.2 被动特效本来有两条通道
 
 ```
-t0  客户端连接 → 客户端生成主机的 Aura_Character（复制品）
-t1  客户端 BeginPlay → 被动组件订阅 OnPassiveActivate ✅
-t2  客户端 BeginPlay 检查 bStartupAbilityGiven == false
-    → guard 拦住，不激活（正确，技能确实还没给）
-t3  主机读档完成 → 服务器 GiveAbility → Multicast RPC
-t4  ⚠️ RPC 走的是「服务器 → 有权限的客户端」，但客户端此时……
+通道 A（事件 / 实时）：
+  ServerEquipAbility ⑥ → MulticastActivatePassiveEffect(Tag, true)
+    └─ [RPC] → 客户端 MulticastActivatePassiveEffect_Implementation
+          └─ OnActivatePassiveAbility.Broadcast(Tag, true)
+                └─ 被动组件 OnPassiveActivate → Activate()
+  ↑ 玩家在 SpellMenu 里点「装配」时走这条，一直好用
+
+通道 B（快照 / 迟到）：
+  被动组件 BeginPlay / OnASCRegistered → ActivateIfEquipped()
+    └─ 查当前状态是不是 Equipped → 是就 Activate()
+  ↑ 出生时补一次，专门对付「Multicast 发的时候我不在场」
 ```
 
-实际上 A 的问题是：`Multicast` 在服务器执行时，客户端的角色对象可能还没被创建 / 还没 BeginPlay，RPC 找不到接收者就丢了。
+**通道 A 是「事件」：只通知「刚才发生了变化」，不通知「现在是什么状态」。**
+**通道 B 是「快照」：不看历史，只看当前状态。**
 
-**时序 B：主机先读档，客户端后进**
+出生读档时，`MulticastActivatePassiveEffect` 是在 `RestoreAbilities()` 里发的 —— 那一刻晚加入的客户端根本还没创建这个角色，RPC 找不到接收者就丢了。**改成 Reliable 也没用**：可靠 RPC 只保证「发给当时在场的客户端」，不在场的不补发。
 
-```
-t0  主机读档完成 → Multicast RPC（此时没有客户端，广播给空气）
-t1  客户端连接
-t2  客户端 BeginPlay → 订阅 OnPassiveActivate
-t3  客户端检查 bStartupAbilityGiven
-    → 这个是复制变量吗？不是 —— 客户端的是默认值 false
-    → guard 拦住，不激活
-```
+所以客户端只剩通道 B。但通道 B 当时被 `bStartupAbilityGiven` 挡在门外，**空转**。
 
-两条时序都是同一个病：**事件发生在订阅之前。**
+### 105.3 时序：两条时间线各自断在哪
 
-### 105.4 这是通用问题：丢失唤醒（lost wakeup）
-
-经典并发问题，两个线程：
+**时间线一：服务器（主机）**
 
 ```
-线程 A（生产者）             线程 B（消费者）
+PossessedBy
+ ① My_InitAbilityActorInfo()      绑 Owner / Avatar
+ ② LoadProgress()                 等级、属性
+ ③ RestoreAbilities()
+      ├─ GiveAbility(被动)        列表有了
+      ├─ TryActivateAbility        GA 跑起来了
+      ├─ MulticastActivatePassiveEffect  ← 发给"此刻在场的客户端"
+      ├─ bStartupAbilityGiven = true
+      └─ OnAbilityGiven.Broadcast()      ← 主机自己的组件听得到
+```
+
+**时间线二：客户端**
+
+```
+① 服务器 SpawnDefaultPawnFor → 角色复制到客户端
+② 客户端 BeginPlay → 被动组件 BeginPlay
+      ├─ 订阅 OnActivatePassiveAbility
+      ├─ 订阅 OnAbilityGiven
+      └─ ActivateIfEquipped()
+            └─ bStartupAbilityGiven == false → return   ❌ 空转
+③ 稍后 ActivatableAbilities（FastArray）复制到达
+      └─ OnRep_ActivateAbilities()（引擎的复制回调）
+            ├─ bStartupAbilityGiven = true
+            └─ OnAbilityGiven.Broadcast()
+                  └─ 之前如果没订阅 → 这次通知丢失
+```
+
+关键点：**`bStartupAbilityGiven` 不是 `UPROPERTY(Replicated)`，客户端本地永远是 `false`，直到 `OnRep_ActivateAbilities` 把它改成 `true`。**
+
+所以客户端上「技能列表就绪」的唯一信号是 `OnRep_ActivateAbilities` 里的那次广播。而被动组件的 `BeginPlay` 和这次广播的先后顺序，**不保证**。
+
+### 105.4 这就是「丢失唤醒」（lost wakeup）
+
+经典并发问题：
+
+```
+生产者                          消费者
   flag = true;
-  cond.Signal();  ────X────>   if (flag) { ... }     // 信号先到，还没 wait
-                               cond.Wait();           // 等一个永远不会再来的信号
+  cond.Signal();  ─────X────>    if (flag) { ... }   // 信号先到，还没 Wait
+                                 cond.Wait();         // 等一个永远不会再来的信号
 ```
 
-`Signal` 在 `Wait` 之前发出，消费者永远等下去。**单线程游戏代码里同样存在，只是「线程」换成了「对象生命周期」和「网络时序」。**
+`Signal` 在 `Wait` 之前发出，消费者永远等下去。
+
+游戏里没有多线程，但**「对象生命周期」和「网络复制时序」制造了同样的效果**：
+
+- 生产者 = `OnRep_ActivateAbilities`（一次广播就过去）
+- 消费者 = 被动组件（可能还没订阅）
+
+**委托不记事。** 广播那一刻没订阅，这次通知就永久消失。
 
 ### 105.5 解法：bool + 委托，两个都要
 
@@ -19499,15 +19524,33 @@ void UMy_PassiveNiagaraComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (UMy_AuraAbilitySystemComponent* AuraASC = ...)
+	UMy_AuraAbilitySystemComponent* AuraASC = Cast<UMy_AuraAbilitySystemComponent>(
+		UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(GetOwner()));
+
+	if (AuraASC)                                    // 分支 A：ASC 已经有了
 	{
+		AuraASC->OnActivatePassiveAbility.AddUObject(this, &UMy_PassiveNiagaraComponent::OnPassiveActivate);
+
 		CachedASC = AuraASC;
-
-		// ① subscribe：以后技能给了会叫我
+		// ① subscribe：以后技能给完会叫我
 		AuraASC->OnAbilityGiven.AddUObject(this, &UMy_PassiveNiagaraComponent::OnAbilitiesGiven);
-
-		// ② check：技能可能已经给了（晚到者场景），现在就试一次
+		// ② check：技能可能已经给完了（晚到者），现在就试一次
 		ActivateIfEquipped(AuraASC);
+	}
+	else if (IMy_CombatInterface* CombatInterface = Cast<IMy_CombatInterface>(GetOwner()))
+	{
+		// 分支 B：ASC 还没有，等接口通知（回调里同样是 subscribe + check）
+		CombatInterface->GetOnASCRegistered().AddWeakLambda(this, [this](UAbilitySystemComponent* InASC)
+		{
+			if (UMy_AuraAbilitySystemComponent* InAuraASC = Cast<UMy_AuraAbilitySystemComponent>(InASC))
+			{
+				InAuraASC->OnActivatePassiveAbility.AddUObject(this, &UMy_PassiveNiagaraComponent::OnPassiveActivate);
+
+				CachedASC = InAuraASC;
+				InAuraASC->OnAbilityGiven.AddUObject(this, &UMy_PassiveNiagaraComponent::OnAbilitiesGiven);
+				ActivateIfEquipped(InAuraASC);
+			}
+		});
 	}
 }
 
@@ -19515,33 +19558,38 @@ void UMy_PassiveNiagaraComponent::OnAbilitiesGiven()
 {
 	ActivateIfEquipped(CachedASC.Get());
 }
-```
 
-`ActivateIfEquipped` 内部还有 `bStartupAbilityGiven` 的 guard：
-
-```cpp
+/* 快照对账：不问"刚才发生了什么事件"，只问"现在是什么状态" */
 void UMy_PassiveNiagaraComponent::ActivateIfEquipped(UMy_AuraAbilitySystemComponent* AuraASC)
 {
-	if (!AuraASC) return;
-	if (!AuraASC->bStartupAbilityGiven) return;    // ← guard 不能删
+	if (AuraASC == nullptr || !AuraASC->bStartupAbilityGiven) return;    // ← guard 不能删
 
-	FGameplayAbilitySpec* Spec = AuraASC->GetSpecFromAbilityTag(AbilityTag);
-	if (!Spec) return;
-	if (!Spec->DynamicAbilityTags.HasTagExact(SlotTag)) return;
-	// 点亮
+	const FGameplayTag StatusTag = AuraASC->GetStatusTagFromAbilityTag(PassiveSpellTag);
+	if (StatusTag.MatchesTagExact(FMy_AuraGameplayTags::GetInstance().My_Abilities_Status_Equipped))
+	{
+		Activate();
+	}
 }
 ```
 
-**两层的分工：**
-
-| 层 | 位置 | 作用 |
-|---|---|---|
-| bool guard | `ActivateIfEquipped` 开头 | 「技能列表可能还没准备好」时直接放弃，不做事 |
-| 委托订阅 | `BeginPlay` | 「列表准备好了」那一刻再叫我一次 |
+为什么 `CachedASC` 要用 `TWeakObjectPtr`：委托回调里需要 ASC 指针，但 Lambda 直接捕获裸指针会被 GC 坑（ASC 被销毁后回调还在）。`TWeakObjectPtr::Get()` 拿不到就是 `nullptr`，安全。
 
 ### 105.6 为什么 guard 不能删
 
-我一度想过「既然订阅了，guard 就没用了，删掉吧」。**不能删**，原因在 `GetSpecFromAbilityTag`：
+我一度想过「既然订阅了 `OnAbilityGiven`，guard 就没用了，删掉吧」。**不能删**：
+
+```cpp
+FGameplayTag UMy_AuraAbilitySystemComponent::GetStatusTagFromAbilityTag(const FGameplayTag& AbilityTag)
+{
+	if (const FGameplayAbilitySpec* Spec = GetSpecFromAbilityTag(AbilityTag))   // ← 遍历整个列表
+	{
+		return GetStatusTagFromAbilitySpec(*Spec);
+	}
+	return FGameplayTag();
+}
+```
+
+而 `GetSpecFromAbilityTag` 里：
 
 ```cpp
 for (FGameplayAbilitySpec& Spec : GetActivatableAbilities())
@@ -19550,24 +19598,41 @@ for (FGameplayAbilitySpec& Spec : GetActivatableAbilities())
 	for (const FGameplayTag& Tag : Spec.Ability.Get()->AbilityTags)
 ```
 
-`ActivatableAbilities` 在客户端是**复制**来的。复制过程中会出现「Spec 条目到了，但 `Spec.Ability`（UClass 指针）还是空」的中间态。此时遍历技能列表就是在踩空指针。
+`ActivatableAbilities` 在客户端是**复制**来的 FastArray。复制过程中会出现「Spec 条目到了，但 `Spec.Ability`（UClass 指针）还是空」的中间态 —— 引擎自己的 `OnRep_ActivateAbilities` 里那段 0.5 秒重试逻辑就是为这个存在的。
 
-`bStartupAbilityGiven` 的真正含义不是「技能给了没」，而是 **「技能列表可以安全遍历了」**。它同时挡住了两种情况：技能没给、技能给了但类还没到。
+`bStartupAbilityGiven` 的准确含义不是「技能给了没」，而是 **「技能列表可以安全遍历了」**。它同时挡住了两种情况：
 
-### 105.7 这个模式在哪见过
+1. 技能还没给
+2. 技能给了，但类还没复制过来
 
-同样的「bool + 委托成对」在本项目里出现好几次：
+### 105.7 这个模式在项目里出现好几次
 
-| 位置 | bool | 委托 |
-|---|---|---|
-| 被动 Niagara 组件 | `bStartupAbilityGiven` | `OnAbilityGiven` |
-| WidgetController 初始化 | `bInitialized`（缓存是否填过） | `OnPlayerStateChanged` 等广播 |
-| SpellMenu 首次打开 | `bFirstTimeOpen` | `OnAbilityStatusChanged` |
-| 存档点 | `bDefaultAttributesApplied` | —— |
+| 位置 | bool（状态标记） | 委托（事件） | 谁先谁后 |
+|---|---|---|---|
+| 被动 Niagara 组件 | `bStartupAbilityGiven` | `OnAbilityGiven` | 组件 BeginPlay vs `OnRep_ActivateAbilities` |
+| **OverlayWidgetController** | `bStartupAbilityGiven` | `OnAbilityGiven` | HUD 创建 vs `GiveAbility` |
+| ASC 复制回调 | `bStartupAbilityGiven` | `OnAbilityGiven` | 引擎内部 |
+| 角色属性 | `bDefaultAttributesApplied` | —— | 防重复套 GE |
+| 角色技能 | `bAbilitiesRestored` | —— | 防 `PossessedBy` 再触发 |
 
-**规律：只要「数据准备好了」这个事件可能早于「订阅者创建」，就需要一对 bool + 委托。**
+`My_OverlayWidgetController.cpp` 里那段是最教科书的一版：
+
+```cpp
+//处理OnAbilityGiven这个委托先广播brocast再绑定回调函数的问题
+//因为GiveAbility()和HUD创建WidgetController的时间是不确定的
+if (GetAuraASC()->bStartupAbilityGiven)
+{
+	BroadcastAbilityInfo();          // 已经发生过 → 现在就补一次
+}
+else
+{
+	GetAuraASC()->OnAbilityGiven.AddUObject(this, &UMy_OverlayWidgetController::BroadcastAbilityInfo);   // 还没发生 → 等
+}
+```
+
+**规律：只要「数据准备好了」这个事件可能早于「订阅者创建」，就必须一对 bool + 委托。** 这个模式在 Lyra 里叫 `check-then-subscribe`，在并发编程里叫「避免丢失唤醒」。
 
 ### 105.8 一句话总结
 
-> **委托不记事 —— 广播那一刻没订阅就永久丢失。要接住「可能已经发生过」的事件，必须 bool 记录「发生过没有」（用于晚到者补做）+ 委托接「以后还会发生」（用于正常时序）。两者缺一不可。**
+> **委托不记事 —— 广播那一刻没订阅就永久丢失。要接住「可能已经发生过」的事件，必须 bool 记录「发生过没有」（给晚到者补做）+ 委托接「以后还会发生」（正常时序）。两者缺一不可。**
 
