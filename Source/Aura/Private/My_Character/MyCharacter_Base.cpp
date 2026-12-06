@@ -204,6 +204,35 @@ void AMyCharacter_Base::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 
 	DOREPLIFETIME(AMyCharacter_Base, bIsStunned);
 	DOREPLIFETIME(AMyCharacter_Base, bIsBurned);
+	DOREPLIFETIME(AMyCharacter_Base, ActivePassiveTags);
+}
+
+void AMyCharacter_Base::SetPassiveTagActive(const FGameplayTag& PassiveTag, bool bActive)
+{
+	if (!HasAuthority() || !PassiveTag.IsValid()) return;
+
+	if (bActive)
+	{
+		ActivePassiveTags.AddTag(PassiveTag);
+	}
+	else
+	{
+		ActivePassiveTags.RemoveTag(PassiveTag);
+	}
+}
+
+/* 客户端：容器一到就按它重建 / 熄灭身上所有被动特效。
+ * 初始复制也会触发，所以晚加入的客户端也能一次对齐 */
+void AMyCharacter_Base::OnRep_ActivePassiveTags()
+{
+	TArray<UMy_PassiveNiagaraComponent*> PassiveComps;
+	GetComponents<UMy_PassiveNiagaraComponent>(PassiveComps);
+
+	for (UMy_PassiveNiagaraComponent* Comp : PassiveComps)
+	{
+		if (Comp == nullptr || !Comp->PassiveSpellTag.IsValid()) continue;
+		Comp->SetVisualActive(ActivePassiveTags.HasTagExact(Comp->PassiveSpellTag));
+	}
 }
 
 void AMyCharacter_Base::StunTagChanged(const FGameplayTag CallBackTag, int32 NewCount)
@@ -307,4 +336,10 @@ void AMyCharacter_Base::AddCharacterAbilities()
 
 	ASC->AddCharacterAbilitiesFromASC(StartupAbility);
 	ASC->AddCharacterPassiveAbilitiesFromASC(StartupPassiveAbility);
+
+	/* 主动 + 被动都给完了才算"技能列表就绪"，必须放在两个发放调用之后。
+	 * 消费者：① Overlay 技能图标重建 ② 服务器侧被动对账（ActivateIfEquipped）
+	 * ⚠️ 客户端不靠这个 —— 它读不到别人的技能列表，被动特效走 ActivePassiveTags 复制 */
+	ASC->bStartupAbilityGiven = true;
+	ASC->OnAbilityGiven.Broadcast();
 }

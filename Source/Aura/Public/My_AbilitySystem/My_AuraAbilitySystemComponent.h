@@ -9,13 +9,31 @@
 
 class UMy_AbilityInfo;
 
+/* ===== 委托类型 =====
+ * 全部是【进程内】的订阅列表，不跨网络。
+ * 真正跨网络的只有 3 个 RPC（Multicast/Client/Client）+ 1 个属性复制（ActivePassiveTags）。
+ */
+
+/** 捡到物品等 GE 施加后，把 AssetTags 送给 UI 显示提示条 */
 DECLARE_MULTICAST_DELEGATE_OneParam(FMy_EffectAssetTagsSignature, const FGameplayTagContainer& /*AssetTags*/)
+
+/** 技能列表就绪：服务器发放完毕 / 客户端首次复制。消费者：Overlay 图标、服务器侧被动对账 */
 DECLARE_MULTICAST_DELEGATE(FMy_AbilityGivenSignature);
+
+/** 遍历技能用的单播，不算事件 */
 DECLARE_DELEGATE_OneParam(FMy_ForEachAbilitySignature, const FGameplayAbilitySpec&);
+
+/** 某个技能的 Status 变了，由 ClientUpdateAbilityStatus 触发，只刷 SpellMenu 的技能球 */
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FMy_AbilityStatusChangedSignature, const FGameplayTag& /*AbilityTags*/, const FGameplayTag& /*StatusTag*/, int32 /*AbilityLeve*/)
+
+/** 装配完成回执，由 ClientEquipAbility 触发，参数带 PreSlot 让 UI 清旧槽 + 填新槽 */
 DECLARE_MULTICAST_DELEGATE_FourParams(FMy_AbilityEquippedSignature, const FGameplayTag& /*AbilityTags*/, const FGameplayTag& /*StatusTags*/, const FGameplayTag& /*Slot*/, const FGameplayTag& /*PreSlot*/)
+
+/** 仅服务器：通知正在跑的被动 GA 自己 EndAbility（被顶掉槽位时必须停） */
 DECLARE_MULTICAST_DELEGATE_OneParam(FMy_DeactivatePassiveAbilitySignature, const FGameplayTag& /*AbilityTags*/);
-DECLARE_MULTICAST_DELEGATE_TwoParams(Fmy_ActivatePassiveAbilitySignature, const FGameplayTag& /*AbilityTags*/, bool /*bActivate*/ );
+
+/** 被动光环亮 / 灭，由 MulticastActivatePassiveEffect 触发，订阅者是 PassiveNiagaraComponent */
+DECLARE_MULTICAST_DELEGATE_TwoParams(Fmy_ActivatePassiveAbilitySignature, const FGameplayTag& /*AbilityTags*/, bool /*bActivate*/);
 
 /**
  *
@@ -30,22 +48,47 @@ public:
 
 	void AbilityActorInfoSet();
 
-	FMy_EffectAssetTagsSignature EffectAssetTags; //处理捡东西MessageUI
-	FMy_AbilityGivenSignature OnAbilityGiven; //处理技能显示UI
-	FMy_AbilityStatusChangedSignature OnAbilityStatusChanged; //处理等级提升技能变为Eligible
-	FMy_AbilityEquippedSignature OnAbilityEquipped; //处理装配技能后,发送给widgetController的相关数据
-	FMy_DeactivatePassiveAbilitySignature OnDeactivatePassiveAbility; //处理取消被动能力
-	Fmy_ActivatePassiveAbilitySignature OnActivatePassiveAbility; //处理被动能力激活/取消的Niagara的显示
+	/** 捡到物品等 GE 施加后，把 AssetTags 送给 UI 显示提示条 */
+	FMy_EffectAssetTagsSignature EffectAssetTags;
 
-	// Character添加能力
+	/** 技能列表就绪（服务器发放完 / 客户端首次复制）。
+	 *  消费者：Overlay 图标重建、服务器侧被动对账（ActivateIfEquipped） */
+	FMy_AbilityGivenSignature OnAbilityGiven;
+
+	/** 某个技能的 Status 变了（Eligible / Unlocked / Equipped），只刷 SpellMenu 技能球 */
+	FMy_AbilityStatusChangedSignature OnAbilityStatusChanged;
+
+	/** 装配完成回执，参数带 PreSlot（旧槽），UI 才能清一个 + 填一个 */
+	FMy_AbilityEquippedSignature OnAbilityEquipped;
+
+	/** 仅服务器：通知正在跑的被动 GA 自己 EndAbility，避免"看不见但还在生效" */
+	FMy_DeactivatePassiveAbilitySignature OnDeactivatePassiveAbility;
+
+	/** 被动光环亮 / 灭，由 MulticastActivatePassiveEffect 触发 */
+	Fmy_ActivatePassiveAbilitySignature OnActivatePassiveAbility;
+
+	/** 【服务器】发放开局主动技能：状态直接标 Equipped，槽位来自 StartUpInputTag。
+	 *  注意：本函数不置 bStartupAbilityGiven、不广播 —— 由调用方在两个发放函数之后统一做 */
 	void AddCharacterAbilitiesFromASC(const TArray<TSubclassOf<UGameplayAbility>>& StartupAbility);
+
+	/** 【服务器】发放开局被动：状态 Equipped 但【没有槽位】，玩家要自己拖进槽。
+	 *  用 GiveAbility + TryActivateAbility，不用 GiveAbilityAndActivateOnce
+	 *  （后者会打 RemoveAfterActivation，被动被顶掉 EndAbility 时 Spec 会被引擎删掉） */
 	void AddCharacterPassiveAbilitiesFromASC(const TArray<TSubclassOf<UGameplayAbility>>& StartupPassiveAbility);
+
+	/** 技能列表是否已就绪。Overlay 图标和服务器侧被动对账都拿它当门禁。
+	 *  服务器：发放完主动 + 被动后置 true；客户端：OnRep_ActivateAbilities 首次进来时置 true */
 	bool bStartupAbilityGiven = false;
 
-	/* 技能存档：把当前 ASC 上的技能压成 Tag 列表 / 按 Tag 列表重建
-	 * AlwaysGivenPassives = 开局直授的常驻被动（ListenForEvent 这类没有 AbilityTag、不进存档），
-	 * 读档时补上；存档里已经恢复过的不重复给（GAS 不去重，给两次就是双倍效果） */
+	/** 【存档·写】把当前技能压成 Tag 列表（AbilityTag / 槽位 / 状态 / 等级）。
+	 *  两道过滤：没有 My_Abilities.* Tag 的、AbilityInfo 查不到 Class 的，都不存 */
 	void SaveAbilitiesTo(TArray<FMy_SavedAbility>& OutSavedAbilities);
+
+	/** 【存档·读】按存档的 Tag 反查 AbilityClass 重建 Spec，再按类型分流：
+	 *  被动且已装备 → GiveAbility + TryActivateAbility + Multicast(true)
+	 *  其它        → 只 GiveAbility
+	 *  末尾补常驻被动，然后置 bStartupAbilityGiven 并广播 OnAbilityGiven。
+	 *  注意：不能和 AddCharacterAbilitiesFromASC 同时调（GAS 不去重，给两次翻倍） */
 	void AddCharacterAbilitiesFromSaveData(const TArray<FMy_SavedAbility>& SavedAbilities, const TArray<TSubclassOf<UGameplayAbility>>& AlwaysGivenPassives);
 
 	// PlayerController激活能力
@@ -81,9 +124,12 @@ public:
 	bool IsPassiveAbility(const FGameplayAbilitySpec& AbilitySpec) const;
 
 	// ---- 修改（内部都会 MarkAbilitySpecDirty，保证复制到客户端）----
-	// 清掉这个技能占的槽位
+	/** 清掉这个技能占的槽位（只删它自己的 InputTag）。
+	 *  bResetStatus = true ：同时把状态降回 Unlocked（【被顶掉】时用）
+	 *  bResetStatus = false：状态不动（【换槽】时用，技能还是 Equipped） */
 	void ClearSlot(FGameplayAbilitySpec* AbilitySpec, bool bResetStatus = true);
-	// 把技能换到指定槽位（先清旧槽，再写新槽）
+
+	/** 把技能搬到指定槽位：清旧槽 tag → 加新槽 tag → 标脏复制。不碰状态 */
 	void AssignSlotToAbility(FGameplayAbilitySpec& AbilitySpec, const FGameplayTag& Slot);
 
 	// AttributeMenu中按钮点击提示属性点
@@ -93,12 +139,19 @@ public:
 
 	// 更新SpellMenu中Ability的Status
 	void UpdateAbilityStatuses(int32 Level);
+	/** 按 AbilityTag 找 Spec。
+	 *  注意：客户端只能找到【自己的】技能 —— ActivatableAbilities 是 COND_ReplayOrOwner，
+	 *     别人（含主机）的技能列表根本不会复制给你 */
 	FGameplayAbilitySpec* GetSpecFromAbilityTag(const FGameplayTag& AbilityTag);
 
 	// SpellMenu中Spend按钮触发
 	UFUNCTION(Server, Reliable)
 	void ServerSpendSpellPoints(const FGameplayTag& AbilityTag);
 
+	/** 【Server RPC】装配入口：客户端点槽位时发来。
+	 *  流程：校验状态 → 腾空目标槽（旧被动：灭特效 + EndAbility + 降级通知 UI）
+	 *        → 写新槽 → Unlocked 升 Equipped → 被动则 Multicast(true) + TryActivateAbility
+	 *        → ClientEquipAbility 回执 */
 	UFUNCTION(Server, Reliable)
 	void ServerEquipAbility(const FGameplayTag& AbilityTag, const FGameplayTag& Slot);
 
@@ -108,21 +161,26 @@ public:
 	 *      UI 需要清掉旧槽位的技能球，必须知道旧槽是哪个；靠复制得自己缓存+算 diff。
 	 *   ② 时序：RPC 当帧/下一帧就到；属性复制要等 NetUpdateFrequency 周期（几十~上百 ms），UI 会顿一下。
 	 *   ③ 广播量：这条 RPC 让 UI 只广播 2 条（旧槽清空 + 新槽装备）；靠复制只能全量重播。
-	 * ⚠️ 但 ServerEquipAbility 是省不掉的（客户端无 Authority）；能省的只有这条 Client RPC，
+	 * 注意：但 ServerEquipAbility 是省不掉的（客户端无 Authority）；能省的只有这条 Client RPC，
 	 *    且仅在"纯单机 / 你是 Listen Server Host"时可省。
 	 */
 	UFUNCTION(Client, Reliable)
 	void ClientEquipAbility(const FGameplayTag& AbilityTag, const FGameplayTag& Status, const FGameplayTag& Slot, const FGameplayTag& PreSlot);
 
+	/** 【NetMulticast, Unreliable】被动特效开关。服务器调用。
+	 *  ① 广播 OnActivatePassiveAbility → 在场客户端立刻亮 / 灭
+	 *  ② 服务器顺手把状态写进 Character 的 ActivePassiveTags（复制属性）
+	 *  注意：会丢、没有回放，所以 ② 才是权威状态；① 只是"在场者加速" */
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastActivatePassiveEffect(const FGameplayTag& AbilityTags, bool bActivate);
-	
+
 	// 【针对槽位】清掉占着这个槽的所有技能（遍历所有技能，内部转调 ClearSlot）
 	void ClearAbilitiesOfSlot(const FGameplayTag& Slot);
-	
+
 	bool GetDescriptionByAbilityTag(const FGameplayTag& AbilityTag, const FGameplayTag& StatusTag, int32 AbilityLevel, UMy_AbilityInfo* AbilityInfo, FString& OutDescription, FString& OutNextLevelDescription);
 
 protected:
+	/** 客户端：技能列表复制到达。首次进来时置 bStartupAbilityGiven 并广播 OnAbilityGiven */
 	virtual void OnRep_ActivateAbilities() override;
 	/*
 	 * OnGameplayEffectAppliedDelegateToSelf 委托是只在服务器调用回调函数
@@ -132,6 +190,9 @@ protected:
 	UFUNCTION(Client, Reliable)
 	void ClientEffectApplied(UAbilitySystemComponent* AbilitySystemComponent, const FGameplayEffectSpec& EffectSpec, FActiveGameplayEffectHandle ActiveGameplayEffectHandle);
 
+	/** 【Client RPC】只通知操作者：某个技能的 Status 变了。
+	 *  两个用途：① 升级解锁 / 花点升级后刷新技能球
+	 *           ② 被顶掉槽位的技能降级后，让 UI 知道它变回 Unlocked */
 	UFUNCTION(Client, Reliable)
 	void ClientUpdateAbilityStatus(const FGameplayTag& AbilityTags, const FGameplayTag& StatusTag, int32 AbilityLevel);
 };

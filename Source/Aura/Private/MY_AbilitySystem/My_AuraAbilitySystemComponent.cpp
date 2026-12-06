@@ -9,6 +9,7 @@
 #include "Aura/Public/My_AbilitySystem/My_AuraAbilitySystemLibrary.h"
 #include "Aura/Public/My_AbilitySystem/Ability/My_AuraGameplayAbilityBase.h"
 #include "Aura/Public/My_AbilitySystem/Data/My_AbilityInfo.h"
+#include "Aura/Public/My_Character/MyCharacter_Base.h"
 #include "My_Interraction/My_PlayerInterface.h"
 
 UMy_AuraAbilitySystemComponent::UMy_AuraAbilitySystemComponent()
@@ -53,10 +54,9 @@ void UMy_AuraAbilitySystemComponent::AddCharacterAbilitiesFromASC(const TArray<T
 		}
 	}
 
-	//处理技能UI显示的旗子标记
-	bStartupAbilityGiven = true;
-	/* 角色添加能力的时候，可以给这个能力设置UI，和AbilityInfo对比*/
-	OnAbilityGiven.Broadcast();
+	/* 不在这里置位 / 广播：此时被动还没给（调用方下一行才给），
+	 * 广播早了被动组件对账时查不到状态，开局光环不亮。
+	 * 置位 + 广播统一放在 AMyCharacter_Base::AddCharacterAbilities 的两个调用之后 */
 }
 
 void UMy_AuraAbilitySystemComponent::AddCharacterPassiveAbilitiesFromASC(const TArray<TSubclassOf<UGameplayAbility>>& StartupPassiveAbility)
@@ -700,6 +700,17 @@ void UMy_AuraAbilitySystemComponent::ClearSlot(FGameplayAbilitySpec* AbilitySpec
 void UMy_AuraAbilitySystemComponent::MulticastActivatePassiveEffect_Implementation(const FGameplayTag& AbilityTags, bool bActivate)
 {
 	OnActivatePassiveAbility.Broadcast(AbilityTags, bActivate);
+
+	/* 关键：Multicast 是 Unreliable 且没有回放，晚加入的客户端永远收不到；
+	 * 而 ActivatableAbilities 是 COND_ReplayOrOwner，客户端也读不到别人的技能列表。
+	 * 所以把状态写进 Character 的复制容器，客户端靠 OnRep_ActivePassiveTags 重建 */
+	if (GetOwner() && GetOwner()->HasAuthority())
+	{
+		if (AMyCharacter_Base* Char = Cast<AMyCharacter_Base>(GetAvatarActor()))
+		{
+			Char->SetPassiveTagActive(AbilityTags, bActivate);
+		}
+	}
 }
 
 /* 【针对槽位】清掉占着这个槽的所有技能（内部转调 ClearSlot） */

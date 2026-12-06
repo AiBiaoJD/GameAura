@@ -43,6 +43,14 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_Burned, BlueprintReadOnly, Category = "My_Character|Common|Combat")
 	bool bIsBurned = false;
 
+	/** 正在生效的被动特效 Tag 集合（权威状态）。
+	 *  ASC 的 ActivatableAbilities 是 COND_ReplayOrOwner —— 客户端读不到别人（含主机）的技能列表，
+	 *  而 Multicast 是 Unreliable 且没有回放。晚加入的客户端两条路都断，
+	 *  所以把"身上哪些被动在亮"做成复制属性，客户端按它重建特效。
+	 *  写：服务器 SetPassiveTagActive；读：客户端 OnRep_ActivePassiveTags */
+	UPROPERTY(ReplicatedUsing = OnRep_ActivePassiveTags)
+	FGameplayTagContainer ActivePassiveTags;
+
 	UFUNCTION()
 	virtual void OnRep_Stunned();
 	virtual void StunTagChanged(const FGameplayTag CallBackTag, int32 NewCount);
@@ -50,6 +58,14 @@ public:
 	UFUNCTION()
 	virtual void OnRep_Burned();
 	virtual void BurnTagChanged(const FGameplayTag CallBackTag, int32 NewCount);
+
+	/** 客户端：容器到达（含初始复制）就按它重建 / 熄灭身上所有被动特效 */
+	UFUNCTION()
+	virtual void OnRep_ActivePassiveTags();
+
+	/** 【服务器】增删"这个被动特效正在生效"的记录。
+	 *  调用点：MulticastActivatePassiveEffect、被动组件 ActivateIfEquipped */
+	void SetPassiveTagActive(const FGameplayTag& PassiveTag, bool bActive);
 
 
 	/* 伤害 */

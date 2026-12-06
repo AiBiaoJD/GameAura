@@ -19636,3 +19636,143 @@ else
 
 > **委托不记事 —— 广播那一刻没订阅就永久丢失。要接住「可能已经发生过」的事件，必须 bool 记录「发生过没有」（给晚到者补做）+ 委托接「以后还会发生」（正常时序）。两者缺一不可。**
 
+
+---
+
+## 一百零六、被动特效只在读档后消失：事件与状态的分工（★）
+
+### 106.1 症状
+
+| 场景 | 服务器 | 客户端 |
+|---|---|---|
+| 新建存档 → 升级解锁 → 装配被动 | 有光环 | **有光环** |
+| 存档 → 退出 → 读档 | 有光环 | **没有光环** |
+
+同一个装配逻辑，同一份代码，只有"读档"这一条路径出事。
+
+### 106.2 第一层原因：时间窗
+
+被动特效的激活只有一条通路：`MulticastActivatePassiveEffect`（`NetMulticast, Unreliable`）。
+
+| 场景 | 给技能那一刻，客户端在不在 | Multicast 能否送达 |
+|---|---|---|
+| 无存档 | **在**（装配是玩家在游戏内操作） | 能 |
+| 读档 | **不在**（服务器先读完档，客户端后连） | 不能 |
+
+`Multicast` 只发给"发送那一刻已经连上的连接"，**没有历史回放**。读档时那几条 RPC 早就发完了。
+
+### 106.3 第二层原因：`COND_ReplayOrOwner`
+
+按理说客户端可以自己查一下"这个被动装没装"，但这条路被引擎堵死了：
+
+```cpp
+// AbilitySystemComponent.cpp:1620
+Params.Condition = COND_ReplayOrOwner;
+DOREPLIFETIME_WITH_PARAMS_FAST(UAbilitySystemComponent, ActivatableAbilities, Params);
+```
+
+**`ActivatableAbilities`（技能列表）只复制给 Owner 自己。** 客户端看主机角色的 ASC，`GetActivatableAbilities()` 永远是空数组。
+
+于是读档时客户端面对的是死局：
+
+| 想做的事 | 被什么堵住 |
+|---|---|
+| 收 Multicast 通知 | 客户端还没连，RPC 已发完 |
+| 自己查技能列表补上 | 别人的技能列表根本不复制给你 |
+| 问服务器 | 不拥有那个 ASC，Server RPC 发不出去 |
+
+**无存档时这两个问题都不存在** —— "客户端在场"这一条就绕过了全部。所以这个缺陷一直潜伏着，直到存档功能把"给技能"提前到客户端连接之前。
+
+### 106.4 试错三次，前两次都错在同一个地方
+
+| 轮次 | 假设 | 改法 | 结果 |
+|---|---|---|---|
+| 1 | "广播次数不够" | `OnRep_ActivateAbilities` 每次都广播 + 组件定时重试 20 次 | 失败 |
+| 2 | "载体选错了" | 给 Niagara 组件加 `bActive` 复制 + `SetIsReplicatedByDefault(true)` | 失败，**且把新建存档也搞坏了** |
+| 3 | 先查引擎源码 | 发现 `COND_ReplayOrOwner`，换载体到 Character | 成功 |
+
+**第 1 轮的错**：假设客户端能读到技能列表。实际读不到，广播一百次也查不出状态。改的是"通知频率"，而堵点在"数据根本不在"。
+
+**第 2 轮的错**：`UNiagaraComponent` 本身**一个复制属性都没有**（`NiagaraComponent.h` 里搜不到任何 `Replicated`）。`bReplicates = true` 对它不带来任何数据，只带来"参与复制流程"这件事本身。而参与流程意味着客户端可能在组件 `RegisterComponent` 之前就收到 `OnRep` 并调用 `Activate()`：
+
+```cpp
+OnRep_bActive(true) → Activate();        // 组件还没注册好，白调
+      ↓ 但 IsActive() 已经是 true
+Multicast 到达 → if (!IsActive()) Activate();   // 被跳过
+```
+
+一次无效的激活，把后面所有有效激活都挡在门外。
+
+**教训：先确认"数据在不在客户端"，再改逻辑。** 前两轮都在"数据应该在"的错误前提上优化代码。
+
+### 106.5 正确方案：状态复制 + 事件
+
+既然客户端读不到技能列表，就让**状态自己走复制**，不依赖查询。
+
+| 层 | 谁 | 干什么 |
+|---|---|---|
+| 权威状态 | `AMyCharacter_Base::ActivePassiveTags`（`FGameplayTagContainer` + `ReplicatedUsing`） | 记录"身上哪些被动在亮" |
+| 服务器写 | `SetPassiveTagActive(Tag, bool)` | `MulticastActivatePassiveEffect` 里顺手更新 |
+| 客户端读 | `OnRep_ActivePassiveTags()` | 遍历自己的 Niagara 组件，按容器内容 `SetVisualActive()` |
+| 纯表现 | `UMy_PassiveNiagaraComponent::SetVisualActive()` | 只做本地 `Activate()` / `Deactivate()`，**不参与复制** |
+
+四条路径全部收口到同一个函数：
+
+| 场景 | 触发者 |
+|---|---|
+| 新建存档装配 | Multicast → `OnPassiveActivate`（原路径）+ 容器复制 → `OnRep` |
+| 读档晚到 | 容器**初始复制** → `OnRep` |
+| 换槽顶掉 | `SetPassiveTagActive(false)` → 复制 → `OnRep` |
+| 开局直授被动 | 服务器 `ActivateIfEquipped` → 写容器 → 复制 |
+
+**关键差别**：`Multicast` 是"喊一声"，错过就没了；**属性复制带初始快照**，晚到多久都能补上。
+
+### 106.6 通用规则
+
+> **"在场的人要立刻响应" → 用 RPC 事件。**
+> **"晚到的人也要看到" → 用复制状态。**
+> 两者都需要时，两条都得有，而且**状态那条必须是权威来源**，事件只是加速。
+
+另外两条：
+
+- **表现组件（Niagara / 音效 / Decal）不要为了同步状态去开 `bReplicates`**。把它们的状态放在拥有它们的 Actor 上复制，组件只做本地表现。
+- 凡是"只有事件、没有状态"的设计，单机/在场时完全正常，一旦出现**晚到者**（读档重连、中途加入、断线重连）就必然暴露。
+
+### 106.7 顺带澄清：`COND_OwnerOnly` 的 "Owner" 是谁
+
+```cpp
+// RepLayout.cpp:7136
+ConditionMap[COND_OwnerOnly] = bIsOwner;
+```
+
+`bIsOwner` 来自 `RepFlags.bNetOwner`，服务器发送时按连接算：
+
+```cpp
+RepFlags.bNetOwner = (OwningActor && OwningActor->IsOwnedBy(Connection->PlayerController));
+```
+
+`OwningActor` 是顺着 **`AActor::Owner`** 链往上爬，找到带网络连接的那个 Actor。对 ASC 来说：
+
+```
+PlayerController（网络连接入口）
+      ↑ Owner
+PlayerState（PlayerState.cpp:235 SetOwner(C)）
+      ↑ 挂着
+UMy_AuraAbilitySystemComponent
+      └─ ActivatableAbilities（COND_OwnerOnly）
+```
+
+**每个玩家各有一条独立的链。** 主机 PlayerState 的技能列表，只发给主机那条连接，客户端 B 的连接不是它的 Owner，所以不发。
+
+两个容易混的 "Owner"：
+
+| 名字 | 是什么 | 影响复制吗 |
+|---|---|---|
+| `AActor::Owner` | UE 内置的 Actor 拥有关系 | **是**，`COND_OwnerOnly` 就看这个 |
+| `ASC->OwnerActor` | GAS 自己的字段，通常指向 PlayerState | 否，和复制条件无关 |
+
+`COND_ReplayOrOwner` 里的 "Replay" 是**录像回放系统**（`RepFlags.bReplay`），不是"重发一遍"。
+
+### 106.8 一句话总结
+
+> **客户端有主机角色的 ASC，但没有它的技能列表。** 想让客户端知道"别人身上有什么状态"，只能在**结果类数据**（属性、GE、Cue、自定义复制容器）里加一项，不能去撬"能力类数据"那把锁。
