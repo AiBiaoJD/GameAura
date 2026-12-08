@@ -19776,3 +19776,428 @@ UMy_AuraAbilitySystemComponent
 ### 106.8 一句话总结
 
 > **客户端有主机角色的 ASC，但没有它的技能列表。** 想让客户端知道"别人身上有什么状态"，只能在**结果类数据**（属性、GE、Cue、自定义复制容器）里加一项，不能去撬"能力类数据"那把锁。
+
+## 一百零七、World 与 Level：切关卡到底换了什么（★）
+
+今天没写代码。起因是要做世界存档，得先搞明白「世界数据存在哪」，
+结果一路问到 `GetWorldContext`、PIE 多窗口、`ServerTravel`。
+
+### 107.1 四层结构
+
+| 层级 | 是什么 | 管什么 | 生命周期 |
+|---|---|---|---|
+| `FWorldContext` | 引擎的管理条目 | 记录世界是编辑器 / PIE / Game，TravelURL | 进程级，不销毁 |
+| `UWorld` | 一次独立的模拟 | 物理、导航、渲染、tick 时钟、GameMode | **切图销毁重建** |
+| `ULevel` | Actor 的容器 | 装 Actor，可单独加载 / 卸载 | 随 World 死，或单独卸载 |
+| `AActor` | 具体游戏对象 | 怪、门、Checkpoint、玩家 | 随 Level 生灭 |
+
+包含关系：`FWorldContext ⊃ UWorld ⊃ ULevel ⊃ AActor`
+
+**`GetWorldContext` 返回的不是 World。** 它返回 `FWorldContext&`，里面含一个 `UWorld*`。
+要拿当前世界用 `GetWorld()`。
+
+`WorldContextObject` 参数的作用是「找 World 的锚点」——静态函数没有 `this`，
+拿不到 `GetWorld()`，只能由调用方塞一个属于某个 World 的对象进来反查。
+PIE 同时开 3 个窗口就有 3 个 World，不指定就不知道该拿哪个的 PlayerController。
+
+### 107.2 World 不装 Actor，Level 才装
+
+`UWorld` 本身不存 Actor，它管的是子系统（物理 / 导航 / 渲染 / 时钟 / GameMode）。
+Actor 挂在 `ULevel` 上：
+
+```cpp
+AActor::GetLevel()   // 返回 ULevel*，不是 UWorld*
+```
+
+一个 World 必有 **1 个 Persistent Level**，可以有 **0..N 个 Streaming Level**。
+
+编辑器里 `Window → Levels` 能看到当前 World 的所有 Level。Aura 项目只有一行：
+
+```
+Persistent Level    AuraVillage
+```
+
+所以「Level = 关卡」这个理解在 Aura 里成立，但**不完整**。
+UE 的 Level 更准确是「关卡的一个可加载层」，不是关卡本身。
+中文把游戏设计的 Level（一关）和引擎的 Level（场景层）都翻成「关卡」，误解就来自这里。
+
+### 107.3 为什么同时有多个 World
+
+**每个需要独立模拟的地方，就要一个 World。**
+
+| World | 何时存在 | 干什么 |
+|---|---|---|
+| Editor World | 打开编辑器 | 编辑态，**冻结不跑游戏** |
+| PIE World × N | 点 Play | 运行态，服务器 1 份 + 每个客户端 1 份 |
+
+点 Play 是**克隆**，不是切换模式。PIE 里挪了 Actor，关掉后编辑器里还在原位——不是同一个对象。
+
+客户端必须独立，因为**客户端不在同一台机器上**，内存没法共享。
+网络同步不是「设计复杂」，是物理隔离的唯一解（云游戏除外，那是另一种取舍）。
+
+### 107.4 换关卡的三个理由
+
+1. **内存** —— 不换的话所有章节资产常驻，几 GB 起步，直接爆
+2. **规则** —— 不同关卡可以换 GameMode（菜单图没有 Pawn，Boss 图要计时）
+3. **状态清晰** —— Actor 全销毁重建，没有残留的 Timer / 委托 / 引用
+
+**换 World ≠ 换 GameMode 类。** 同一个 `AMyGameModeBase` 重新实例化，
+CDO 配置不变，但成员变量全丢。所以每次进新关卡都要重新 `RetrieveInGameSaveData()`。
+
+`PlayerStartTag` 要同步进 GameInstance —— **GameMode 会死，GameInstance 不会。**
+
+### 107.5 大型游戏的三种架构
+
+| 类型 | 代表 | 结构 | 切场景 |
+|---|---|---|---|
+| 线性章节 | 黑神话、战神 | 每章一个 `.umap` | 换 World |
+| 无缝开放世界 | 赛博朋克、巫师 3 | 1 个超大 World + Streaming / World Partition | 不换 |
+| 副本制 | 魔兽、命运 2 | 主世界长期存活，副本是独立 World | 进副本才换 |
+
+魔兽最典型：主城那个 World 在服务器上开了几年没关；点「进入副本」，
+服务器创建一个新 World，打完就销毁。
+
+### 107.6 联机切关卡：ServerTravel 与时间差
+
+`ServerTravel` 时**每台机器各自换自己那份 World**，不是「服务器换一个、客户端指过去」。
+
+```
+服务器：销毁 World A → 加载 World B → 开始读档 → 发 Multicast
+客户端：收到通知 → 销毁自己的 A → 加载自己的 B   ← 慢半拍
+```
+
+**时间差 = 客户端加载地图的耗时。** 服务器发 Multicast 时客户端还没有 World 可以接收
+—— 这就是第 106 章那个 bug 的物理原因。
+
+| | Non-Seamless（Aura 用的） | Seamless |
+|---|---|---|
+| PlayerState | 销毁重建 | **保留** |
+| 玩家状态 | 必须自己搬 | 自动跟过去 |
+
+所以 `MapEntrance` 必须**先存盘再切图**：切完当前 World 就访问不到了。
+
+### 107.7 World Settings 与默认 GameMode
+
+World Settings 是每张图一份，但**不用每张都配**：
+
+- `Project Settings → Maps & Modes → Default GameMode` 配默认值
+- 关卡里 `Game Mode Override` **留空就用默认**
+- 只有特殊的图（菜单、Boss 战、过场）才覆盖
+
+GameMode 里还配着 `PlayerControllerClass` / `DefaultPawnClass` / `HUDClass`，
+所以「换 GameMode」实际是「换整套游戏形态」。
+
+### 107.8 存档的归属：谁跟着谁走
+
+**World 死了，只有存档记得它曾经什么样。**
+
+| 数据 | 跟着谁走 | 放哪 |
+|---|---|---|
+| 玩家等级 / 技能 / 属性 | 人 | `SaveGame` 的角色字段 |
+| Checkpoint 踩没踩 / 怪刷没刷 | 关卡 | `SavedMaps` 按 `MapAssetName` 分组 |
+| 当前用哪个槽位 | 全局 | `GameInstance`（跨 World 存活） |
+
+判据不是「数据量大小」，是**「角色能不能离开这个世界」**：
+
+- 能带走（泰拉瑞亚 `.plr` + `.wld`、饥荒 DST 的 Master / Caves shard）→ 必须分文件
+- 绑死在这个世界（Aura、博德之门 3、上古卷轴 5）→ 单文件
+
+`SavedMaps` 是数组，正因为不同关卡是不同 World，各自要留一条记录。
+
+顺带澄清：`SaveGameToSlot` 内部是 `FFileHelper::SaveArrayToFile` 直接覆盖，
+**本身就不是原子写**。分文件并不能解决原子性，只是把「整档损坏（可检测）」
+换成「部分成功（静默错位）」。真要原子写，得自己写 tmp + `IFileManager::Move`。
+
+### 107.9 一句话总结
+
+> **Level 是可加载的内容单位，World 是一次模拟。换关卡就是扔掉这次模拟、重建一次。**
+> 网络同步、Seamless Travel、存档分家，全都是这一句话的衍生。
+## 一百零八、世界数据存档：书签与记录是两件事（★）
+
+今天把世界数据存档跑通了：数据结构、`SaveWorldState`、`LoadWorldState`、Checkpoint 接线。
+最花时间的不是写代码，是搞清楚「三个 `MapAssetName`」的关系，以及序列化那四行到底在做什么。
+
+### 108.1 世界数据存的是什么
+
+一张图里**会变**的东西：Checkpoint 踩没踩、刷怪点刷没刷、门开没开。
+**不会变**的东西（地形、灯光、摆好的房子）在 `.umap` 里，不进存档。
+
+判据：只有实现了 `IMy_SaveInterface` 的 Actor 才存。
+
+```cpp
+bool ShouldLoadTransform();   // 读档时要不要恢复位置
+void  LoadActor();            // 读档后的后处理（点亮、开门）
+```
+
+接口的唯一作用是**筛选**。不筛的话遍历会把特效、子弹、掉落物全存进去。
+
+### 108.2 两层结构：书签 vs 记录
+
+存档里有两处都叫 `MapAssetName`，回答的是不同问题。
+
+| 位置 | 数量 | 回答什么 | 谁读它 |
+|---|---|---|---|
+| `SaveGame->MapName` | 一条 | 玩家在哪（显示名，如 `Aura Village`） | 读档界面、`TravelToMap` 查 `Maps` 表 |
+| `SaveGame->MapAssetName` | 一条 | 玩家在哪（资产名，如 `AuraVillage`） | `PlayerDied` 的 `OpenLevel` |
+| `SavedMaps[i].MapAssetName` | 每条一份 | 这条记录属于哪张图 | `LoadWorldState` 按当前关卡名查 |
+
+**外层的是书签（只有一条，指最新），数组里的是章节号（每张去过的图一条）。**
+
+`DestinationMapAssetName` 不是第四个名字，它是函数参数，只用来改书签。
+
+#### 走一遍：新档 → 村庄 → 地下城 → 村庄
+
+| 步骤 | 触发 | `WorldName` | 书签 | `SavedMaps` |
+|---|---|---|---|---|
+| 0 新建档 | `SaveSlotData` | — | AuraVillage | `[]` |
+| 1 村庄踩点 | `SaveWorldState(World)` | AuraVillage | AuraVillage | `[AuraVillage]` |
+| 2 走进传送门 | `SaveWorldState(World, "Dungeon")` | **AuraVillage** | **Dungeon** | `[AuraVillage]` |
+| 3 地下城踩点 | `SaveWorldState(World)` | Dungeon | Dungeon | `[AuraVillage, Dungeon]` |
+| 4 走回村庄 | `SaveWorldState(World, "AuraVillage")` | **Dungeon** | **AuraVillage** | 两条都在 |
+| 5 读档 | — | — | — | 按 `WorldName` 取对应那条 |
+
+步骤 2 最能说明问题：**书签已经指向地下城，但数组里一条地下城的记录都没有。**
+因为人还在村庄，存的是村庄的数据。切图成功后两者才自然相等——那是结果，不是因果。
+
+#### 最容易写错的一处
+
+在 `SaveWorldState` 里想找当前图的记录，写成：
+
+```cpp
+SaveGame->GetSavedMapWithMapName(SaveGame->MapName);   // 传了显示名
+```
+
+数组里存的是资产名，**永远查不到，永远返回空**。
+表现是「存了 0 个 Actor」，查半天以为是接口没实现。
+
+### 108.3 序列化的四行代码
+
+```cpp
+FMemoryWriter Writer(SavedActor.Bytes, true);
+FObjectAndNameAsStringProxyArchive Archive(Writer, false);
+Archive.ArIsSaveGame = true;
+Actor->Serialize(Archive);
+```
+
+| 行 | 作用 | 去掉会怎样 |
+|---|---|---|
+| 1 | 建一条「写出去」的通道，终点是 `Bytes` | 数据无处可写 |
+| 2 | 把 `UObject*` 字段转成路径字符串 | 对象指针按索引存，读回来指向错误内存 |
+| 3 | **过滤器：只放行 `UPROPERTY(SaveGame)`** | 整个 Actor 上百个属性全写进去，几十字节涨到几 KB |
+| 4 | 遍历属性，逐个写进 Archive | 什么都不发生 |
+
+第 1 行的 `true` 是 `bIsPersistent`，只影响 `FName` 的存法：
+`false` 存名字表索引（跨进程失效），`true` 存字符串。**存盘必须传 `true`。**
+
+第 2 行对 `AMy_CheckPoint` 其实什么都没干（只有一个 bool，不是对象指针）。
+但只要以后存了任何 `UObject*` 字段，没有它就会崩。属于通用保险。
+
+#### 一个 bool 为什么占 44 字节
+
+`Serialize` 写每个属性都是 tagged 格式：
+
+```
+[属性名 "bReached"      13 字节]   FString：长度4 + 8字符 + '\0'
+[类型名 "BoolProperty"  17 字节]
+[长度占位 int32          4 字节]
+[值 true                 1 字节]
+[结束标记 "None"         9 字节]
+──────────────────────────────
+合计                    44 字节
+```
+
+代价换来的是**兼容性**：以后给 Checkpoint 加一个 `UPROPERTY(SaveGame) int32 VisitCount`，
+老存档里没这条记录，读的时候按名字找不到就跳过，新字段保持默认值，**老存档不会崩**。
+
+#### 读写是同一行代码
+
+```cpp
+// 写
+FMemoryWriter Writer(Bytes, true);
+FObjectAndNameAsStringProxyArchive A(Writer, false);
+A.ArIsSaveGame = true;
+Actor->Serialize(A);
+
+// 读
+FMemoryReader Reader(Bytes);
+FObjectAndNameAsStringProxyArchive A(Reader, false);
+A.ArIsSaveGame = true;
+Actor->Serialize(A);      // ← 同一行，方向反了
+```
+
+`Serialize` 不知道自己是读还是写，**是传进去的 Archive 决定的**。
+`FArchive::operator<<` 内部：Writer 就从变量拷到 `Bytes`，Reader 就从 `Bytes` 拷到变量。
+
+### 108.4 为什么不直接存字段
+
+现在需要存的 Actor 只有 2 种，各一个 bool：
+
+```
+ACheckpoint           → bReached
+AAuraEnemySpawnVolume → bHasSpawned
+```
+
+这个规模下直接存字段确实更直观。代价是**每加一种可存 Actor 就要改三处**：
+加一个 struct、加一个数组、在遍历里加一个 `else if`。
+
+而字节流方案里这段代码永远不用改：
+
+```cpp
+for (AActor* Actor : TActorRange<AActor>(World))
+{
+    if (!Actor->Implements<UMy_SaveInterface>()) continue;
+    FMemoryWriter Writer(SavedActor.Bytes, true);
+    Archive.ArIsSaveGame = true;
+    Actor->Serialize(Archive);
+}
+```
+
+新加一个 `AMy_Chest`，只要写 `UPROPERTY(SaveGame) bool bIsLooted;`，存档系统一个字都不用动。
+**`UPROPERTY(SaveGame)` 的意义就是让「存什么」由 Actor 自己声明。**
+
+一个误解要澄清：`Bytes` 只在存盘和读盘两个瞬间存在。
+游戏跑起来之后数据全在 Actor 的成员变量上，断点、Watch、蓝图都能直接看。
+「不直观」只发生在打开 `.sav` 文件的时候。
+
+### 108.5 保存与读取的流程
+
+保存 `SaveWorldState`：
+
+```
+取关卡名 → 去掉 StreamingLevelsPrefix
+→ 读档
+→ 没这条记录就新建一条
+→ 遍历 Actor，只挑实现了接口的
+→ 名字 + Transform + Serialize 进 Bytes
+→ 写盘
+```
+
+读取 `LoadWorldState`：
+
+```
+取关卡名 → 读档
+→ 按 WorldName 找记录，找不到直接返回
+→ 遍历 Actor，按 ActorName 匹配存档里的记录
+→ ShouldLoadTransform 为真就 SetActorTransform
+→ Bytes 反序列化回成员变量
+→ LoadActor() 让 Actor 自己做后处理
+```
+
+#### StreamingLevelsPrefix 是 PIE 的克隆标记
+
+```cpp
+// 打包后
+World->GetMapName()   →  "AuraVillage"
+// 编辑器里点 Play
+World->GetMapName()   →  "UEDPIE_0_AuraVillage"
+```
+
+不去掉的话，编辑器里存的档打包后按名字找不到记录，世界数据全丢。
+`RemoveFromStart` 匹配不上时原样返回，所以打包后这两行是空操作——但你不能省。
+
+#### 拿引用而不是副本
+
+教程用 `GetSavedMapWithMapName()` 拿副本，改完要手动写回数组，忘了就静默失败。
+改成 `FindByPredicate` 拿指针，改的就是数组本身。
+
+**但拿到指针之后不能再 `Add`**，因为 `TArray::Add` 可能扩容，原地址失效。
+所以顺序必须是「先 `Add` 后取指针」。
+
+### 108.6 改书签的三个时机
+
+书签只有一个真实消费者：
+
+```cpp
+// AuraGameModeBase.cpp:231
+UGameplayStatics::OpenLevel(DeadCharacter, FName(SaveGame->MapAssetName));
+```
+
+教程在「切图前」改，因为 `DestinationMapAssetName` 来自 `AMapEntrance` 的配置字段，
+切图后那个 Actor 就销毁了，这个信息再也拿不到。
+
+三种做法：
+
+| | A（现状） | B（在 LoadWorldState 改） | C（踩点也改） |
+|---|---|---|---|
+| 踩 Checkpoint 更新书签 | 否 | 否 | **是** |
+| 切图时更新 | 是 | 是 | 是 |
+| `LoadWorldState` 职责 | 纯读 | **读 + 写** | 纯读 |
+| 额外读盘写盘 | 0 | +1 次 | 0 |
+| 窗口期 | 有 | 无 | 有（更短） |
+
+**方案 A 的窗口期**：切图前书签已经指向目的地，但人还在旧图。
+这一刻崩溃，下次读档会进一个从没去过的图。
+
+方案 B 能消除窗口期，但把「恢复现场」的函数变成「读改写」，职责混乱，还要多写一次盘。
+
+方案 C 是折中：`DestinationMapAssetName` 为空时用 `WorldName` 兜底。
+既让踩存档点能纠正书签，又不动 `LoadWorldState`。
+
+**Demo 阶段先用 A。** 窗口期崩溃概率极低，而且只有一个切图入口，A 的隐含约定成立
+（「所有跨图都必须经过 MapEntrance」）。
+
+以后要换成 C，改 `SaveWorldState` 两处：
+
+```cpp
+const FString TargetMap = DestinationMapAssetName.IsEmpty() ? WorldName : DestinationMapAssetName;
+SaveGame->MapAssetName = TargetMap;
+
+const FString ResolvedMapName = GetMapNameFromMapAssetName(TargetMap);
+if (!ResolvedMapName.IsEmpty())   // 查不到时保留原值，别把读档界面的文字清空
+{
+    SaveGame->MapName = ResolvedMapName;
+}
+```
+
+### 108.7 遍历 World 里所有 Actor
+
+```cpp
+// 经典写法
+for (FActorIterator It(World); It; ++It) { AActor* Actor = *It; }
+
+// UE5 推荐
+for (AActor* Actor : TActorRange<AActor>(World)) { }
+```
+
+两者底层是同一个迭代器，性能完全一样。`TActorRange` 只是暴露了 `begin()` / `end()`，
+能吃范围 for，**不会写错 `++It`**。
+
+模板参数决定返回类型，还自带类型过滤：
+
+```cpp
+for (AMy_CheckPoint* CP : TActorRange<AMy_CheckPoint>(World))   // 不用 Cast
+```
+
+三个特性：
+
+- 默认跳过待销毁的 Actor（`PendingKill`）
+- 只遍历**已加载**的 Level
+- **循环里不能 Spawn / Destroy**，迭代器会失效
+
+不能用的写法：
+
+```cpp
+for (AActor* Actor : World->GetCurrentLevel()->Actors)   // 只拿 Persistent Level，Streaming 全漏
+```
+
+### 108.8 踩坑清单
+
+| 坑 | 表现 | 原因 |
+|---|---|---|
+| `UPROPERTY(SaveGame)` 忘标 | 读回来是默认值 | 不报错、不崩、不警告 |
+| 用显示名查 `SavedMaps` | 存了 0 个 Actor | 数组里存的是资产名 |
+| `ArIsSaveGame` 只在写的时候设 | 读出来全是垃圾 | 两遍都要设 |
+| 拿到 `SavedMap` 指针后 `Add` | 数据写丢或崩 | `TArray::Add` 扩容导致指针失效 |
+| `Actor->GetFName()` 对 Spawn 的 Actor | 读档对不上 | 运行时生成的名字带随机后缀 |
+| `LoadWorldState` 在 `PossessedBy` 里重复调用 | Checkpoint 被反复重置 | 需要幂等 guard |
+
+**`LoadWorldState` 的 guard 要放在 GameMode 上，不是 Character 上。**
+`PossessedBy` 在服务器上每个玩家都触发一次，Character 的成员挡不住第二个玩家——
+第二个玩家 Possess 时会把第一个玩家刚踩亮、还没存盘的 Checkpoint 回滚。
+GameMode 每关一个实例，正好对应「世界状态每关读一次」。
+
+### 108.9 一句话总结
+
+> **书签记录「我要去哪」，记录记录「我此刻在哪」。**
+> 书签只有 `PlayerDied` 一个消费者，记录只有 `LoadWorldState` 一个消费者，
+> 两者本来不该耦合，合并进一个函数纯粹是为了省一次读盘写盘。

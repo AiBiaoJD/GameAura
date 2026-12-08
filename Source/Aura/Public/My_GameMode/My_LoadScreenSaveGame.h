@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/SaveGame.h"
 #include "GameplayTagContainer.h"
+#include "My_GameMode/My_SaveGameTypes.h"
 #include "My_LoadScreenSaveGame.generated.h"
 
 /* 槽位状态：同时决定存档有没有内容、以及读档界面显示哪一页 */
@@ -59,11 +60,17 @@ public:
 	UPROPERTY()
 	FString PlayerName = FString("Default Name");
 
-	/* 存档内容：地图显示名，读档后显示在槽位上 */
+	/* 地图【显示名】，如 "Aura Village"，给玩家看的那个
+	 * 来源：新建档取 GameMode 的 DefaultMapName；换图存盘时用 GetMapNameFromMapAssetName 反查
+	 * 用途：读档界面槽位上的文字、TravelToMap 查 Maps 表的 key
+	 * 注意：它和下面的 MapAssetName 是两个不同的值，别拿它去查 SavedMaps */
 	UPROPERTY()
 	FString MapName = FString();
 
-	/* 存档内容：地图资产名，和 MapName 一起记录玩家存档停在哪个关卡 */
+	/* 地图【资产名】，即 .umap 的文件名，如 "AuraVillage"，玩家看不到
+	 * 用途一：死亡重生 OpenLevel(FName(MapAssetName))
+	 * 用途二：和 SavedMaps 里每条记录的 MapAssetName 对齐，知道玩家停在哪个关卡的记录
+	 * 和 MapName 的区别：这个是定位文件用的、改不得；MapName 是显示用的、随便改 */
 	UPROPERTY()
 	FString MapAssetName = FString();
 
@@ -105,6 +112,18 @@ public:
 	 * 没有 AbilityTag 的常驻能力（ListenForEvent）不进这里，读档时由 Character 重新给 */
 	UPROPERTY()
 	TArray<FMy_SavedAbility> SavedAbilities;
+
+	/* 存档内容：世界数据。一个关卡一条记录，靠 MapAssetName 区分。
+	 * 只存「跟原始布景不一样的地方」（Checkpoint 踩没踩、刷怪点刷没刷），
+	 * 关卡本身是 .umap 资产，不进存档 */
+	UPROPERTY()
+	TArray<FMy_SavedMap> SavedMaps;
+
+	/* 按关卡资产名取那一条记录。没存过就返回空结构，调用方拿到的是「什么都没变」的初始状态 */
+	FMy_SavedMap GetSavedMapWithMapName(const FString& InMapName) const;
+
+	/* 这个关卡存过世界数据没有。保存时用它决定是新建一条还是替换旧的 */
+	bool HasMap(const FString& InMapName) const;
 
 	/* 是否首次进入：新建档时为 true，第一次存档后置 false
 	 * true  → 进关卡套曲线表 GE，走「新角色」那套默认属性

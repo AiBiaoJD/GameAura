@@ -5,13 +5,19 @@
 
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "My_GameMode/MyGameModeBase.h"
 #include "My_Interraction/My_PlayerInterface.h"
+#include "Net/UnrealNetwork.h"
 
 AMy_CheckPoint::AMy_CheckPoint(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	PrimaryActorTick.bCanEverTick = false;
+
+	/* 关卡里摆的 Actor 服务器和客户端各有一份，开复制才能把 bReached 推给客户端 */
+	bReplicates = true;
 
 	CheckpointMesh = CreateDefaultSubobject<UStaticMeshComponent>("CheckpointMesh");
 	CheckpointMesh->SetupAttachment(GetRootComponent());
@@ -44,13 +50,56 @@ void AMy_CheckPoint::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, A
 	/* 只认玩家：敌人踩进来不该改写出生点 */
 	if (!IsValid(OtherActor) || !OtherActor->Implements<UMy_PlayerInterface>()) return;
 
+	/* 只服务器处理。客户端本地改 bReached 会被服务器的复制覆盖，
+	 * 表现就是「亮一下又灭」，所以状态只让服务器写，客户端靠 OnRep 点亮 */
+	if (!HasAuthority()) return;
+
 	bReached = true;
+
+	/* 存世界：把 bReached 落盘。
+	 * 和下面的 SaveProgress 顺序不敏感 —— 两者都是「从磁盘读最新档 → 只改自己那几个字段 → 写回」，
+	 * 后跑的那个会读到前一个刚写的数据，不会互相覆盖 */
+	if (AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this)))
+	{
+		MyGameMode->SaveWorldState(GetWorld());
+	}
 
 	/* PlayerStartTag 是 APlayerStart 自带的成员，关卡里每个存档点配一个唯一名字 */
 	/* SaveProgress 内部会把标记写进存档并回填 GameInstance，死亡重生时 ChoosePlayerStart 靠它挑点 */
 	IMy_PlayerInterface::Execute_SaveProgress(OtherActor, PlayerStartTag);
 
 	HandleGlowEffects();
+}
+
+bool AMy_CheckPoint::ShouldLoadTransform_Implementation()
+{
+	/* 存档点现在都是关卡里手摆的，位置本来就不变；以后做成可搬动的营地时这条才有意义 */
+	return true;
+}
+
+void AMy_CheckPoint::LoadActor_Implementation()
+{
+	/* 此时 bReached 已经从 Bytes 反序列化回来了，按它点亮。
+	 * 只有服务器会走到这里（LoadWorldState 只在服务器跑），客户端靠 OnRep */
+	if (bReached)
+	{
+		HandleGlowEffects();
+	}
+}
+
+void AMy_CheckPoint::OnRep_bReached()
+{
+	if (bReached)
+	{
+		HandleGlowEffects();
+	}
+}
+
+void AMy_CheckPoint::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AMy_CheckPoint, bReached);
 }
 
 void AMy_CheckPoint::HandleGlowEffects()

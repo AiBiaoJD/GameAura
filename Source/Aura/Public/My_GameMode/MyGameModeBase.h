@@ -43,6 +43,14 @@ public:
 	/* 死亡重生不经过主菜单，拿不到新的标记，只能靠 GameInstance 记住 */
 	void SaveInGameProgressData(UMy_LoadScreenSaveGame* SaveObject);
 
+	/* 把当前关卡里实现了 IMy_SaveInterface 的 Actor 全部序列化进存档
+	 * DestinationMapAssetName 非空时顺手改写「玩家停在哪张图」，切图前用 */
+	void SaveWorldState(UWorld* World, const FString& DestinationMapAssetName = FString(""));
+
+	/* 把存档里的世界数据写回当前关卡的 Actor：位置 + SaveGame 字段 + LoadActor 后处理
+	 * 只在服务器跑，整关只执行一次（内部有幂等 guard） */
+	void LoadWorldState(UWorld* World);
+
 	/* 删除某个槽位的存档文件，文件不存在时静默返回 */
 	static void DeleteSlot(const FString& SlotName, int32 SlotIndex);
 
@@ -74,5 +82,9 @@ public:
 protected:
 
 	virtual void BeginPlay() override;
+
+	/* LoadWorldState 的幂等标记：服务器上每个玩家 Possess 都会走到那里，
+	 * 第二次进来会把玩家刚踩亮、还没存盘的 Checkpoint 回滚成存档里的旧状态 */
+	bool bWorldStateLoaded = false;
 
 };

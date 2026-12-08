@@ -43,7 +43,8 @@ public:
 	void SetPlayerName(FString InPlayerName);
 	FString GetPlayerName() const { return PlayerName; }
 
-	/* 地图名：新建存档时从 GameMode 的 DefaultMapName 抄过来，读档时从 SaveGame 读回来 */
+	/* 地图【显示名】，如 "Aura Village"：新建存档时从 GameMode 的 DefaultMapName 抄过来
+	 * 读档时从 SaveGame 读回来，TravelToMap 用它查 Maps 表 */
 	void SetMapName(FString InMapName);
 	FString GetMapName() const { return MapName; }
 
@@ -51,7 +52,9 @@ public:
 	void SetLevel(int32 InLevel);
 	int32 GetLevel() const { return Level; }
 
-	/* 地图资产名：如 "AuraMap"，跳关时用来反查关卡资产，界面不显示所以不需要 FieldNotify */
+	/* 地图【资产名】，如 "AuraVillage"，界面不显示所以不需要 FieldNotify
+	 * 目前只做 VM 和 SaveGame 之间的字段搬运，TravelToMap 实际查的是 MapName
+	 * 留着是为了以后 Maps 表改成用资产名当 key 时直接能用 */
 	UPROPERTY()
 	FString MapAssetName;
 

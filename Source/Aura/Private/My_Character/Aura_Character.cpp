@@ -64,6 +64,13 @@ void AAura_Character::PossessedBy(AController* NewController)
 
 	// ③ 技能：开局那批 / 存档那批，二选一（读档恢复走 RestoreAbilities 内部判断）
 	RestoreAbilities();
+
+	// ④ 世界：Checkpoint 点亮 / 刷怪点是否已刷
+	//   GameMode 内部有幂等 guard，服务器上多个玩家 Possess 也只跑一次
+	if (AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this)))
+	{
+		MyGameMode->LoadWorldState(GetWorld());
+	}
 }
 
 void AAura_Character::OnRep_PlayerState()

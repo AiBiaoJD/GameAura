@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Aura/Aura.h"
 #include "GameFramework/PlayerStart.h"
+#include "My_Interraction/My_SaveInterface.h"
 #include "My_CheckPoint.generated.h"
 
 class USphereComponent;
@@ -17,15 +18,17 @@ class UMaterialInstanceDynamic;
  * 之所以继承 APlayerStart：这样它本身就是合法的出生点，不用再另外摆一个 PlayerStart 跟它对位
  */
 UCLASS()
-class AURA_API AMy_CheckPoint : public APlayerStart
+class AURA_API AMy_CheckPoint : public APlayerStart, public IMy_SaveInterface
 {
 	GENERATED_BODY()
 
 public:
 	AMy_CheckPoint(const FObjectInitializer& ObjectInitializer);
 
-	/* 已点亮标记。蓝图里可读它决定初始材质，SaveGame 让它能被世界状态序列化带走 */
-	UPROPERTY(BlueprintReadWrite, SaveGame)
+	/* 已点亮标记。蓝图里可读它决定初始材质，SaveGame 让它能被世界状态序列化带走
+	 * 复制是因为世界数据只存在服务器上：读档时服务器点亮了，客户端那边还是 false，
+	 * 没有这条通路客户端永远不亮（跟被动特效那个 bug 同一类） */
+	UPROPERTY(BlueprintReadWrite, SaveGame, ReplicatedUsing = OnRep_bReached)
 	bool bReached = false;
 
 	/* 关掉后不会自动绑重叠事件，留给蓝图自己决定什么时候触发（比如先播个开门动画） */
@@ -38,6 +41,20 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	/* ===== IMy_SaveInterface ===== */
+
+	/* 存档点本身就是出生点，位置要恢复 */
+	virtual bool ShouldLoadTransform_Implementation() override;
+
+	/* 反序列化之后调用：此时 bReached 已经读回来了，按它点亮自己 */
+	virtual void LoadActor_Implementation() override;
+
+	/* 客户端收到 bReached=true 时点亮。读档时服务器把 true 复制过来，走的是这条路 */
+	UFUNCTION()
+	void OnRep_bReached();
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	UFUNCTION()
 	virtual void OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,

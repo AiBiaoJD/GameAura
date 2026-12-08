@@ -9,7 +9,11 @@
 #include "Kismet/GameplayStatics.h"
 #include "My_GameMode/My_AuraGameInstance.h"
 #include "My_GameMode/My_LoadScreenSaveGame.h"
+#include "My_Interraction/My_SaveInterface.h"
 #include "My_UI/ViewModel/My_MVVM_LoadSlot.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
+#include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 
 void AMyGameModeBase::SaveSlotData(UMy_MVVM_LoadSlot* LoadSlot)
 {
@@ -73,6 +77,116 @@ void AMyGameModeBase::DeleteSlot(const FString& SlotName, int32 SlotIndex)
 	if (UGameplayStatics::DoesSaveGameExist(SlotName, SlotIndex))
 	{
 		UGameplayStatics::DeleteGameInSlot(SlotName, SlotIndex);
+	}
+}
+
+void AMyGameModeBase::SaveWorldState(UWorld* World, const FString& DestinationMapAssetName)
+{
+	if (!IsValid(World)) return;
+
+	UMy_LoadScreenSaveGame* SaveGame = RetrieveInGameSaveData();
+	if (SaveGame == nullptr) return;
+
+	/* 关卡资产名，如 "AuraVillage"。PIE 下会带 UEDPIE_0_ 前缀，不去掉的话
+	 * 编辑器里存的档打包后对不上，读档时按名字找不到这条记录 */
+	FString WorldName = World->GetMapName();
+	WorldName.RemoveFromStart(World->StreamingLevelsPrefix);
+
+	/* 切图前调用时会传目的地，把「玩家停在哪张图」改成目的地。
+	 * 它和下面那条 SavedMap 记录是两回事：
+	 *   MapAssetName（这里改的）= 玩家接下来要去哪，死亡重生 OpenLevel 用它
+	 *   SavedMap（下面存的）    = 当前这张图长什么样，按 WorldName 索引 */
+	if (!DestinationMapAssetName.IsEmpty())
+	{
+		SaveGame->MapAssetName = DestinationMapAssetName;
+		SaveGame->MapName = GetMapNameFromMapAssetName(DestinationMapAssetName);
+	}
+
+	/* 第一次进这张图：先建一条空记录，下面直接往里面填 */
+	if (!SaveGame->HasMap(WorldName))
+	{
+		FMy_SavedMap NewSavedMap;
+		NewSavedMap.MapAssetName = WorldName;
+		SaveGame->SavedMaps.Add(NewSavedMap);
+	}
+
+	/* 拿引用而不是副本：改完不用再手动写回数组（教程那边拿的是副本，很容易忘） */
+	FMy_SavedMap* SavedMap = SaveGame->SavedMaps.FindByPredicate(
+		[&WorldName](const FMy_SavedMap& Map) { return Map.MapAssetName == WorldName; });
+	if (SavedMap == nullptr) return;
+
+	/* 每次全量重写：踩一次存档点就重扫一遍全关卡 */
+	SavedMap->SavedActors.Empty();
+
+	for (AActor* Actor : TActorRange<AActor>(World))
+	{
+		if (!IsValid(Actor) || !Actor->Implements<UMy_SaveInterface>()) continue;
+
+		FMy_SavedActor SavedActor;
+		SavedActor.ActorName = Actor->GetFName();
+		SavedActor.Transform = Actor->GetTransform();
+
+		/* ArIsSaveGame 只放行 UPROPERTY(SaveGame) 的字段。
+		 * 忘了设会把整个 Actor（含所有组件指针）写进去，存档从几十字节涨到几 KB */
+		FMemoryWriter Writer(SavedActor.Bytes, true);
+		FObjectAndNameAsStringProxyArchive Archive(Writer, false);
+		Archive.ArIsSaveGame = true;
+		Actor->Serialize(Archive);
+
+		SavedMap->SavedActors.Add(MoveTemp(SavedActor));
+	}
+
+	SaveInGameProgressData(SaveGame);
+}
+
+void AMyGameModeBase::LoadWorldState(UWorld* World)
+{
+	/* 服务器上每个玩家 Possess 都会走到这里，只认第一次 */
+	if (bWorldStateLoaded) return;
+	if (!IsValid(World)) return;
+
+	UMy_LoadScreenSaveGame* SaveGame = RetrieveInGameSaveData();
+	if (SaveGame == nullptr) return;
+
+	/* 先置位再判断：新档没有世界数据可读，但也不能让后面每次 Possess 都重进一遍 */
+	bWorldStateLoaded = true;
+
+	if (SaveGame->bFirstTimeLoadIn) return;
+
+	FString WorldName = World->GetMapName();
+	WorldName.RemoveFromStart(World->StreamingLevelsPrefix);
+
+	const FMy_SavedMap* SavedMap = SaveGame->SavedMaps.FindByPredicate(
+		[&WorldName](const FMy_SavedMap& Map) { return Map.MapAssetName == WorldName; });
+	if (SavedMap == nullptr) return;
+
+	for (AActor* Actor : TActorRange<AActor>(World))
+	{
+		if (!IsValid(Actor) || !Actor->Implements<UMy_SaveInterface>()) continue;
+
+		const FName ActorName = Actor->GetFName();
+		const FMy_SavedActor* SavedActor = SavedMap->SavedActors.FindByPredicate(
+			[ActorName](const FMy_SavedActor& Candidate) { return Candidate.ActorName == ActorName; });
+
+		/* 存档里没这个 Actor：它是存档之后才出现的（或运行时 Spawn 的），保持原样 */
+		if (SavedActor == nullptr) continue;
+
+		if (IMy_SaveInterface::Execute_ShouldLoadTransform(Actor))
+		{
+			Actor->SetActorTransform(SavedActor->Transform);
+		}
+
+		/* Bytes 为空说明这个 Actor 一个 SaveGame 字段都没标，没有可恢复的数据 */
+		if (SavedActor->Bytes.Num() > 0)
+		{
+			FMemoryReader Reader(SavedActor->Bytes);
+			FObjectAndNameAsStringProxyArchive Archive(Reader, false);
+			Archive.ArIsSaveGame = true;
+			Actor->Serialize(Archive);
+		}
+
+		/* 数据已经回到成员变量上，让 Actor 自己决定怎么表现（Checkpoint 点亮、门打开） */
+		IMy_SaveInterface::Execute_LoadActor(Actor);
 	}
 }
 
