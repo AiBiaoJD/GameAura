@@ -3,6 +3,7 @@
 
 #include "My_CheckPoint/My_CheckPoint.h"
 
+#include "Components/ArrowComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -31,6 +32,12 @@ AMy_CheckPoint::AMy_CheckPoint(const FObjectInitializer& ObjectInitializer)
 	Sphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	Sphere->SetCollisionResponseToAllChannels(ECR_Ignore);
 	Sphere->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+
+	/* 点击后的落脚点，默认就在 Actor 原点，蓝图里按实际模型大小挪出来 ——
+	 * 位置必须落在 NavMesh 上，否则寻路找不到路，人物原地不动 */
+	MoveToComponent = CreateDefaultSubobject<UArrowComponent>("MoveToComponent");
+	MoveToComponent->SetupAttachment(GetRootComponent());
+	MoveToComponent->SetHiddenInGame(true);
 }
 
 void AMy_CheckPoint::BeginPlay()
@@ -110,6 +117,12 @@ void AMy_CheckPoint::HighlightActor()
 void AMy_CheckPoint::UnHighlightActor()
 {
 	CheckpointMesh->SetRenderCustomDepth(false);
+}
+
+bool AMy_CheckPoint::GetMoveToLocation(FVector& OutLocation)
+{
+	OutLocation = MoveToComponent->GetComponentLocation();
+	return true;
 }
 
 void AMy_CheckPoint::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

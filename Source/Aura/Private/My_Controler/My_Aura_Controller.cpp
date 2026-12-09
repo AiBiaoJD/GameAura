@@ -317,6 +317,17 @@ void AMy_Aura_Controller::AbilityInputTagReleased(FGameplayTag InputTag)
 		const APawn* ControlledPawn = GetPawn();
 		if (FollowTime <= ShortPressThreshold && ControlledPawn)
 		{
+			/* 点的是可交互物体时，改用物体自己指定的落脚点，而不是射线打中的表面点。
+			 * 存档点 / 传送门在接口里给了箭头位置；敌人没实现，返回 false，仍按命中点走 */
+			if (ThisHighlightActor)
+			{
+				FVector MoveToLocation;
+				if (ThisHighlightActor->GetMoveToLocation(MoveToLocation))
+				{
+					CachedDestination = MoveToLocation;
+				}
+			}
+
 			// 获取导航系统
 			UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
 			if (!NavSystem) return;

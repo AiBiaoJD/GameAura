@@ -27,4 +27,9 @@ public:
 	/* 纯虚，不走反射：调用是普通虚函数，比 BlueprintNativeEvent 快，也不需要 .cpp 实现 */
 	virtual void HighlightActor() = 0;
 	virtual void UnHighlightActor() = 0;
+
+	/* 点我时，玩家该走到哪。返回 false 表示「无所谓，用射线命中点」
+	 * 给默认实现而不是纯虚：敌人不需要落脚点，纯虚会逼它写一个空的 return false。
+	 * 这样「不需要」是默认，「需要」才 override */
+	virtual bool GetMoveToLocation(FVector& OutLocation) { return false; }
 };

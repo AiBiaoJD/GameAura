@@ -12,6 +12,7 @@
 class USphereComponent;
 class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
+class UArrowComponent;
 
 /**
  * 存档点（篝火 / 神像）
@@ -57,6 +58,9 @@ protected:
 	virtual void HighlightActor() override;
 	virtual void UnHighlightActor() override;
 
+	/* 点我时人站哪：返回箭头的位置。箭头在蓝图里摆，摆到想让人站的地方 */
+	virtual bool GetMoveToLocation(FVector& OutLocation) override;
+
 	/* 客户端收到 bReached=true 时点亮。读档时服务器把 true 复制过来，走的是这条路 */
 	UFUNCTION()
 	void OnRep_bReached();
@@ -77,6 +81,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Checkpoint")
 	TObjectPtr<USphereComponent> Sphere;
+
+	/* 点击后人物自动走到这里。蓝图里把它挪到存档点前面，别和 CheckpointMesh 重叠 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Checkpoint")
+	TObjectPtr<UArrowComponent> MoveToComponent;
 
 	/* 描边用的自定义深度模板值，材质里开了 Custom Depth Stencil 才看得见 */
 	UPROPERTY(EditDefaultsOnly, Category="Checkpoint")

@@ -20343,3 +20343,113 @@ ThisActor = Cast<IMy_Enemy_Interface>(HitActor);   // 打空就置空
 > 分类交给 `Cast`，状态只留推导不出来的那一份，剩下的全是冗余。
 > 教程那套不是更严谨，是接口少了半个问题，只好用枚举补上。
 
+## 一百一十、点击走到指定位置：MoveToLocation（★）
+
+### 110.1 目标
+
+点一个可交互物体，人物走向**物体指定的落脚点**，而不是鼠标射线打中的那个表面点。
+
+3A 里都这么做：存档点是块大石头，射线打中的点在石头顶上或侧面，寻路过去人会卡在模型边缘。给一个明确的落脚点，走位就干净了。
+
+判断做没做对的标准只有一条：**点存档点，人停在石头前面，不是贴着石头，也不是站到石头上面。**
+
+### 110.2 落脚点信息放在哪：只能通过接口问
+
+控制器不能 `Cast<AMy_CheckPoint>` —— 那样以后加宝箱、加 NPC，控制器又得回去改，等于退回拆接口之前的状态。
+
+所以问题变成「往哪个接口里塞」。两个候选：
+
+- 塞进 `IMy_HighlightInterface`（实际选的）
+- 新开一个 `IMy_InteractInterface`
+
+选前者的理由：落脚点**没有独立存在的场景**。玩家看不见、点不到的东西，给它落脚点毫无意义 —— 它的前提就是「这东西可高亮、可点」。所以它不是第三个维度，是可高亮物体的一个**可选参数**。
+
+一旦真出现「能点但不该高亮」的东西，把接口改名成 `IMy_InteractInterface` 就行。现在改是提前设计。
+
+### 110.3 教程用 void，我用 bool
+
+```cpp
+// 教程
+UFUNCTION(BlueprintNativeEvent)
+void SetMoveToLocation(FVector& OutDestination);
+
+// 我的
+virtual bool GetMoveToLocation(FVector& OutLocation) { return false; }
+```
+
+差在「怎么表达我不需要」。
+
+教程的 `void` 没有返回值，意味着**每个实现 HighlightInterface 的类都必须给出落脚点**，没有「我不在乎」这个选项。它靠调用方先 `Implements<UHighlightInterface>()` 再 `Execute_` 反射调用，把「有没有实现接口」当成「需不需要落脚点」的答案 —— 但这是两件事：实现了接口 ≠ 有落脚点。
+
+`bool` 让「不需要」成为默认值。纯虚的话，敌人就得写一个空的 `return false`，那是噪音；给默认实现之后，「需要」才 override。
+
+顺带一个副作用：`bool` 版本能区分「我没意见」和「我的落脚点在世界原点」，`void` 版本不能。
+
+### 110.4 组件：USceneComponent vs UArrowComponent
+
+两者都是「场景里一个点」，区别只在编辑器体验：
+
+| | 教程 `USceneComponent` | 我的 `UArrowComponent` |
+|---|---|---|
+| 本质 | 纯变换，无渲染无碰撞 | `UPrimitiveComponent` 子类，带 SceneProxy |
+| 编辑器里 | 看不见，只能在组件树选中后拖 gizmo | 一直画箭头，位置朝向一眼可见 |
+| 默认位置 | 原点 (0,0,0) | 原点 (0,0,0) |
+| 运行时开销 | 零 | 组件注册，但箭头只在编辑器视口绘制 |
+
+一开始箭头默认给了 `(150,0,0)`（正前方），后来改回 `(0,0,0)` 和教程一致 —— 因为「默认值」和「实际该站哪」是两件事，默认值给个猜测值，反而会让人忘了挪。
+
+取位置那行两边一模一样：
+
+```cpp
+OutLocation = MoveToComponent->GetComponentLocation();
+```
+
+**核心逻辑没有差别，差别只在你怎么在编辑器里看见它。**
+
+### 110.5 调用必须在寻路之前
+
+```cpp
+if (FollowTime <= ShortPressThreshold && ControlledPawn)
+{
+    if (ThisHighlightActor)
+    {
+        FVector MoveToLocation;
+        if (ThisHighlightActor->GetMoveToLocation(MoveToLocation))
+            CachedDestination = MoveToLocation;
+    }
+
+    // 之后才寻路
+    UNavigationSystemV1::FindPathToLocationSynchronously(this, ControlledPawn->GetActorLocation(), CachedDestination);
+}
+```
+
+`CachedDestination` 是 `AbilityInputTagHeld` 期间每帧从 `CursorHit.Location` 攒出来的。落脚点必须在**寻路开始之前**写进去，晚一行路径就已经按射线点算完了。
+
+没有落脚点（返回 false）就什么都不做，`CachedDestination` 保持射线命中点 —— **旧行为一行没变**。
+
+### 110.6 踩坑：箭头不在 NavMesh 上，人不动且不报错
+
+`FindPathToLocationSynchronously` 返回的 `PathPoints` 为空时，`if (PathPoints.Num() > 0)` 不成立，`bAutoRunning` 不会置 true —— 表现是「点了没反应」，日志干净。
+
+三种原因，症状完全一样：
+
+- 箭头悬空或埋在地下（不在 NavMesh 上）
+- 箭头在 NavMesh 边缘外（寻路找不到投影点）
+- 箭头位置被 `CheckpointMesh` 的碰撞包住
+
+排查顺序：先开 `Show Navigation` 看箭头有没有落在绿色面上，再看碰撞。
+
+### 110.7 一个没改的行为差异
+
+教程用 `if (可高亮) { 问落脚点 } else if (!Block_InputPressed) { 放点击特效 }`，所以点存档点**不放点击特效**。
+
+这里的特效判断是独立的 `if`（`My_Aura_Controller.cpp:355`），点存档点也会放一次。
+
+先保持现状：3A 里点存档点通常是专属音效 / 光圈，而不是通用点击特效，以后换成存档点自己的表现更合理。
+
+### 110.8 一句话总结
+
+> **控制器只负责「鼠标指着谁」，不负责「该站哪」。**
+> 该站哪由物体自己回答，接口允许它说「我不知道」—— 这就是 `bool` 相对 `void` 的全部价值。
+> 落脚点绑在场景组件上，位置对不对是关卡问题，不是代码问题。
+
