@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Aura/Aura.h"
 #include "GameFramework/PlayerStart.h"
+#include "My_Interraction/My_HighlightInterface.h"
 #include "My_Interraction/My_SaveInterface.h"
 #include "My_CheckPoint.generated.h"
 
@@ -18,7 +19,7 @@ class UMaterialInstanceDynamic;
  * 之所以继承 APlayerStart：这样它本身就是合法的出生点，不用再另外摆一个 PlayerStart 跟它对位
  */
 UCLASS()
-class AURA_API AMy_CheckPoint : public APlayerStart, public IMy_SaveInterface
+class AURA_API AMy_CheckPoint : public APlayerStart, public IMy_SaveInterface, public IMy_HighlightInterface
 {
 	GENERATED_BODY()
 
@@ -49,6 +50,12 @@ protected:
 
 	/* 反序列化之后调用：此时 bReached 已经读回来了，按它点亮自己 */
 	virtual void LoadActor_Implementation() override;
+
+	/* ===== IMy_HighlightInterface ===== */
+
+	/* 未点亮才描边：点亮的存档点已经没有可交互的内容了 */
+	virtual void HighlightActor() override;
+	virtual void UnHighlightActor() override;
 
 	/* 客户端收到 bReached=true 时点亮。读档时服务器把 true 复制过来，走的是这条路 */
 	UFUNCTION()

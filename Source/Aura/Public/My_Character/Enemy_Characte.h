@@ -6,6 +6,7 @@
 #include "Components/WidgetComponent.h"
 #include "My_Character/MyCharacter_Base.h"
 #include "My_Interraction/My_Enemy_Interface.h"
+#include "My_Interraction/My_HighlightInterface.h"
 #include "My_UI/WidgetController/My_OverlayWidgetController.h"
 #include "Enemy_Characte.generated.h"
 
@@ -16,7 +17,7 @@ class AMy_AuraAIController;
  *
  */
 UCLASS()
-class AURA_API AEnemy_Characte : public AMyCharacter_Base, public IMy_Enemy_Interface
+class AURA_API AEnemy_Characte : public AMyCharacter_Base, public IMy_Enemy_Interface, public IMy_HighlightInterface
 {
 	GENERATED_BODY()
 
@@ -24,10 +25,10 @@ public:
 	AEnemy_Characte();
 	virtual void PossessedBy(AController* NewController) override;
 
-	/** Enemy interface **/
+	/** Highlight interface **/
 	virtual void HighlightActor() override;
 	virtual void UnHighlightActor() override;
-	/** end Enemy interface **/
+	/** end Highlight interface **/
 
 	/** Combat interface **/
 	virtual int32 GetPlayerLevel_Implementation() override;

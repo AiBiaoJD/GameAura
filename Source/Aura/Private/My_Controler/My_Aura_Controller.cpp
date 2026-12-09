@@ -14,6 +14,7 @@
 #include "My_AbilityActor/My_MagicCircle.h"
 #include "My_Input/My_AuraEnhancedInputComponent.h"
 #include "My_Interraction/My_Enemy_Interface.h"
+#include "My_Interraction/My_HighlightInterface.h"
 #include "My_UI/Widget/My_DamageTextComponent.h"
 
 AMy_Aura_Controller::AMy_Aura_Controller()
@@ -118,9 +119,6 @@ void AMy_Aura_Controller::AutoRun()
 //检查鼠标点击物体的一些函数
 void AMy_Aura_Controller::CursorTrace()
 {
-	// 本帧鼠标是否停在敌人身上（默认不是）
-	bool bOverEnemy = false;
-
 	/*
 	 * 射线每帧都要更新，不能因为「禁止高亮」就整段跳过：
 	 * MagicCircle 的位置完全靠 CursorHit 驱动，而施法期间玩家身上挂着
@@ -133,34 +131,41 @@ void AMy_Aura_Controller::CursorTrace()
 	 */
 	GetHitResultUnderCursor(ECC_Visibility, false, CursorHit);
 
+	/*
+	 * 两个 Cast 各回答一个问题，谁也不能替代谁：
+	 *   IMy_HighlightInterface —— 要不要描边（敌人、存档点、传送门都算）
+	 *   IMy_Enemy_Interface     —— 能不能被技能锁定、要不要藏光标（只有敌人算）
+	 * 合成一次 Cast 的话，就等于逼着传送门去冒充敌人才能亮
+	 */
 	if (GetAuraASC() && GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_Player_Block_CursorTrace))
 	{
-		if (LastActor) LastActor->UnHighlightActor();
-		if (ThisActor) ThisActor->UnHighlightActor();
-		LastActor = nullptr;
+		UpdateHighlight(nullptr);
 		ThisActor = nullptr;
 	}
 	else
 	{
-		// 没打到东西就直接跳过：ThisActor 保持原样，高亮会残留（教程原行为）
-		if (CursorHit.bBlockingHit)
-		{
-			// 保存上一帧的接口对象
-			LastActor = ThisActor;
-			// 将当前帧检测到的 Actor 转换为接口
-			ThisActor = Cast<IMy_Enemy_Interface>(CursorHit.GetActor());
-			bOverEnemy = (ThisActor != nullptr);
+		/* 打空时 HitActor 是 nullptr：高亮和光标一起被清掉。
+		 * 以前整段被 if (bBlockingHit) 包着，鼠标移到空地时高亮会残留 */
+		AActor* HitActor = CursorHit.bBlockingHit ? CursorHit.GetActor() : nullptr;
 
-			if (LastActor != ThisActor)
-			{
-				if (LastActor) LastActor->UnHighlightActor();
-				if (ThisActor) ThisActor->HighlightActor();
-			}
-		}
+		UpdateHighlight(Cast<IMy_HighlightInterface>(HitActor));
+		ThisActor = Cast<IMy_Enemy_Interface>(HitActor);
 	}
 
 	// 全函数唯一的出口：光标显隐统一在这里决定，不跟具体技能挂钩
-	UpdateMouseCursor(bOverEnemy);
+	UpdateMouseCursor(ThisActor != nullptr);
+}
+
+void AMy_Aura_Controller::UpdateHighlight(IMy_HighlightInterface* NewActor)
+{
+	/* 每帧都调，但只有目标换了才动组件 —— SetRenderCustomDepth 会触发渲染状态变更，
+	 * 每帧无脑刷一遍没必要 */
+	if (NewActor == ThisHighlightActor) return;
+
+	if (ThisHighlightActor) ThisHighlightActor->UnHighlightActor();
+	if (NewActor) NewActor->HighlightActor();
+
+	ThisHighlightActor = NewActor;
 }
 
 void AMy_Aura_Controller::UpdateMouseCursor(bool bOverEnemy)

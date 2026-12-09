@@ -73,8 +73,10 @@ void AMy_CheckPoint::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, A
 
 bool AMy_CheckPoint::ShouldLoadTransform_Implementation()
 {
-	/* 存档点现在都是关卡里手摆的，位置本来就不变；以后做成可搬动的营地时这条才有意义 */
-	return true;
+	/* 手摆的存档点位置不会变，没有 transform 要恢复。
+	 * 返回 true 会走到 SetActorTransform，而 APlayerStart 的根胶囊是 Static，
+	 * 动不了，每次读档刷两条 Mobility 警告 */
+	return false;
 }
 
 void AMy_CheckPoint::LoadActor_Implementation()
@@ -93,6 +95,21 @@ void AMy_CheckPoint::OnRep_bReached()
 	{
 		HandleGlowEffects();
 	}
+}
+
+void AMy_CheckPoint::HighlightActor()
+{
+	/* stencil 值在构造里已经设好，这里只开关 RenderCustomDepth。
+	 * 已点亮的不再描边 —— 它已经没有可交互的内容了 */
+	if (!bReached)
+	{
+		CheckpointMesh->SetRenderCustomDepth(true);
+	}
+}
+
+void AMy_CheckPoint::UnHighlightActor()
+{
+	CheckpointMesh->SetRenderCustomDepth(false);
 }
 
 void AMy_CheckPoint::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

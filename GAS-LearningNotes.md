@@ -20201,3 +20201,145 @@ GameMode 每关一个实例，正好对应「世界状态每关读一次」。
 > **书签记录「我要去哪」，记录记录「我此刻在哪」。**
 > 书签只有 `PlayerDied` 一个消费者，记录只有 `LoadWorldState` 一个消费者，
 > 两者本来不该耦合，合并进一个函数纯粹是为了省一次读盘写盘。
+
+## 一百零九、高亮解耦：让一个判断只回答一个问题（★）
+
+今天两件事。一件小：消掉读档时刷屏的 Mobility 警告。一件大：把「高亮」从「敌人」身上拆下来。
+
+后者改完才想明白：教程那份 `CursorTrace` 之所以绕，不是因为它想得周全，是因为它的接口少回答了一个问题，只好拿状态枚举去补。
+
+### 109.1 Mobility 警告不是 bug，是证据
+
+PIE 读档时日志刷黄字：
+
+```
+Mobility of ...My_BP_CheckPoint_C_1 : CollisionCapsule has to be 'Movable' if you'd like to move.
+```
+
+这条警告本身说明 `LoadWorldState` 已经按 `ActorName` 匹配上了存档点，并且执行到了 `SetActorTransform` —— **世界存档的链路是通的**，只是位置写不进去。
+
+原因：`AMy_CheckPoint` 继承 `APlayerStart`，根组件 `CollisionCapsule` 由 `ANavigationObjectBase` 建成 Static 移动性。Static 组件调 `SetActorTransform` 会打警告然后放弃。
+
+| 方案 | 做法 | 代价 |
+|---|---|---|
+| A（采用） | `ShouldLoadTransform()` 返回 `false` | 放弃「以后做可搬动营地」这条路 |
+| B | 胶囊 `SetMobility(Movable)` | 蓝图组件面板还得手动改一次，C++ 改 CDO 盖不住 BP 里存的值 |
+
+选 A 的真正理由不是省事，是**返回值要和实现意图一致**：存档点是关卡手摆的，位置永远不变，`return true` 等于在声明「我要恢复位置」，和实现自相矛盾。留着这种矛盾，以后做可搬动营地时你会以为这段是好的。
+
+### 109.2 高亮是两段式，C++ 只负责打标记
+
+`SetRenderCustomDepth(true)` 不会画出任何东西。它做的是让这个组件参与引擎**额外多渲染的那一遍**，结果写进一张全屏的 `CustomDepth-Stencil` 缓冲。
+
+| 段 | 在哪 | 干什么 |
+|---|---|---|
+| ① 标记 | C++ / 渲染管线 | `SetRenderCustomDepth(true)` 让组件进缓冲；`SetCustomDepthStencilValue(250)` 写 stencil 值 |
+| ② 上色 | 后处理材质 `PP_Highlight` | 采样 stencil，和相邻像素比对，值不同就是边缘 → 涂色 |
+
+用 stencil 而不是只用深度，是因为深度只能表达远近，stencil 多一个字节就能编码**类别**。250 / 251 / 252 三个宏的意义就在这：一套材质出三种颜色。
+
+**所以「高亮不亮」由三件事共同决定**：组件有没有进缓冲、stencil 值是多少、材质里有没有这个值的分支。少一个都不亮，而且都不会报错。
+
+### 109.3 教程为什么绕：一个接口干了两种分类
+
+教程的 `CursorTrace` 里有三层复杂度：
+
+1. 接口函数是 `UFUNCTION(BlueprintNativeEvent)`，不能直接调，必须 `IHighlightInterface::Execute_HighlightActor(Actor)`，调用前还要 `Implements<>()` 验一遍 —— 这就是那两个 static 辅助函数的由来
+2. 状态只能存 `TObjectPtr<AActor>`（接口指针不能当 UPROPERTY），拿到 Actor 后每次都要重新判断类型
+3. **`IHighlightInterface` 同时被敌人和存档点实现**，所以 `ThisActor` 只能回答「指着某个能高亮的东西」，回答不了「是不是敌人」
+
+第 3 点是根因。为了补回这个信息，教程只好加：
+
+```cpp
+enum class ETargetingStatus : uint8
+{
+    TargetingEnemy,      // 是敌人 → 能攻击
+    TargetingNonEnemy,   // 能高亮但不是敌人 → 只能走过去
+    NotTargeting         // 什么都没指着
+};
+```
+
+然后每次按键再跑一次 `ThisActor->Implements<UEnemyInterface>()` 去填它。
+
+**这个枚举的存在本身就是接口设计缺陷的证据。** 而且它在 `AbilityInputTagHeld` 里只用到两个值 —— `TargetingNonEnemy` 和 `NotTargeting` 走同一个分支，三态实际是两态。
+
+### 109.4 拆成两个接口，让 Cast 本身成为分类器
+
+| 接口 | 回答什么 | 谁实现 |
+|---|---|---|
+| `IMy_HighlightInterface` | 要不要描边 | 敌人、存档点、传送门 |
+| `IMy_Enemy_Interface` | 能不能被技能锁定 / 要不要藏光标 | 只有敌人 |
+
+于是教程要额外算一遍的东西，在这里是 `Cast` 的返回值本身：
+
+| 教程的枚举 | 我的等价判断 |
+|---|---|
+| `TargetingEnemy` | `ThisActor != nullptr` |
+| `TargetingNonEnemy` | `ThisActor == nullptr && ThisHighlightActor != nullptr` |
+| `NotTargeting` | 两个都 `nullptr` |
+
+三种情况全部可推导，一个都不用存。**信息一旦编码在指针里，就不该再复制一份到枚举里** —— 两份状态只要有一次不同步，就是 bug。
+
+控制器里就成了两次独立 Cast：
+
+```cpp
+AActor* HitActor = CursorHit.bBlockingHit ? CursorHit.GetActor() : nullptr;
+UpdateHighlight(Cast<IMy_HighlightInterface>(HitActor));   // 只管描边
+ThisActor = Cast<IMy_Enemy_Interface>(HitActor);           // 只管光标 / 技能
+```
+
+### 109.5 唯一需要记住的状态：上一次亮的是谁
+
+`ThisHighlightActor` 是唯一推导不出来的信息，必须存。逻辑只有三行：
+
+```cpp
+if (NewActor == ThisHighlightActor) return;          // 没变，一个渲染指令都不发
+if (ThisHighlightActor) ThisHighlightActor->UnHighlightActor();
+if (NewActor) NewActor->HighlightActor();
+ThisHighlightActor = NewActor;
+```
+
+教程的 `LastActor` 因此被删掉 —— 它存在的唯一用途就是给高亮记「上一个是谁」，这件事搬到 `ThisHighlightActor` 之后就是纯冗余。
+
+**一个变量如果它的值可以从别处推导出来，它就不该存在。**
+
+### 109.6 唯一一处行为变化：射线打空不再保留旧值
+
+旧代码：
+
+```cpp
+else if (CursorHit.bBlockingHit)   // 打空整段不执行，ThisActor 保留上一帧的值
+```
+
+新代码：
+
+```cpp
+AActor* HitActor = CursorHit.bBlockingHit ? CursorHit.GetActor() : nullptr;
+ThisActor = Cast<IMy_Enemy_Interface>(HitActor);   // 打空就置空
+```
+
+影响场景：鼠标从敌人移到地图外（射线打空）→ 按左键。
+
+| | 结果 |
+|---|---|
+| 旧 | `bTargeting` 残留为 true → 攻击 |
+| 新 | `bTargeting = false` → 走路 |
+
+新的是对的，但这是**行为变化**，不是等价重写。只在「射线打空」时有差别，俯视角基本打得到地面，所以平时感觉不到。
+
+### 109.7 踩坑清单
+
+| 坑 | 表现 | 原因 |
+|---|---|---|
+| 只删接口函数、没改实现类 | `HighlightActor 不是任何基类的成员` | `override` 找不到对应基类虚函数，两步必须同批 |
+| 以为纯虚函数能在蓝图里重写 | 蓝图里找不到事件 | 不加 `UFUNCTION` 就不暴露给蓝图 |
+| 传送门继承父类的高亮实现 | 走过一次后永远不亮 | 父类是 `if (!bReached)`，传送门的 `bReached` 是「走过一次」不是「用完了」 |
+| 材质里没有对应 stencil 分支 | 怎么都不亮，不报错 | 252 可能从来没生效过，先查材质再查代码 |
+| `Edit` 工具吃掉文件开头的 BOM | 编码约定被破坏 | 改完用 python 数字节检查，缺了就补 |
+
+### 109.8 一句话总结
+
+> **一个判断只回答一个问题。**
+> 分类交给 `Cast`，状态只留推导不出来的那一份，剩下的全是冗余。
+> 教程那套不是更严谨，是接口少了半个问题，只好用枚举补上。
+

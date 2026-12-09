@@ -17,6 +17,7 @@ class UNiagaraSystem;
 class UDamageTextComponent;
 class UMy_DamageTextComponent;
 class IMy_Enemy_Interface;
+class IMy_HighlightInterface;
 /**
  *
  */
@@ -69,8 +70,15 @@ private:
 	FHitResult CursorHit;         // 高亮 / 光标判定用：ECC_Visibility，能打到敌人
 	FHitResult MagicCircleHit;    // 圆环定位用：My_ExcludePlayer，穿过角色直接打地面
 	//TObjectPtr 只能用于 UObject 的派生类，不能用于接口，所以这里不用Tobject建立指针
-	IMy_Enemy_Interface* LastActor = nullptr;
+
+	/* 光标 / 技能判定：鼠标下是不是敌人。决定光标显隐、LMB 是攻击还是移动 */
 	IMy_Enemy_Interface* ThisActor = nullptr;
+
+	/* 高亮判定：鼠标下是不是可高亮物体（敌人、存档点、传送门）。和上面那个完全独立 */
+	IMy_HighlightInterface* ThisHighlightActor = nullptr;
+
+	/* 高亮状态的唯一入口：目标变了才动组件，每帧调用无害 */
+	void UpdateHighlight(IMy_HighlightInterface* NewActor);
 
 	/*
 	 * 鼠标光标显隐
