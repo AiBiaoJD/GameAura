@@ -34,7 +34,7 @@ public:
 	bool bReached = false;
 
 	/* 关掉后不会自动绑重叠事件，留给蓝图自己决定什么时候触发（比如先播个开门动画） */
-	UPROPERTY(EditAnywhere, Category="Checkpoint")
+	UPROPERTY(EditAnywhere, Category="My_Checkpoint")
 	bool bBindOverlapCallback = true;
 
 	/* 点亮表现：关掉 Sphere 的碰撞、换成动态材质，真正的发光效果在蓝图事件里做 */
@@ -76,17 +76,17 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent)
 	void CheckpointReached(UMaterialInstanceDynamic* DynamicMaterialInstance);
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Checkpoint")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="My_Checkpoint")
 	TObjectPtr<UStaticMeshComponent> CheckpointMesh;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Checkpoint")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="My_Checkpoint")
 	TObjectPtr<USphereComponent> Sphere;
 
 	/* 点击后人物自动走到这里。蓝图里把它挪到存档点前面，别和 CheckpointMesh 重叠 */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Checkpoint")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="My_Checkpoint")
 	TObjectPtr<UArrowComponent> MoveToComponent;
 
 	/* 描边用的自定义深度模板值，材质里开了 Custom Depth Stencil 才看得见 */
-	UPROPERTY(EditDefaultsOnly, Category="Checkpoint")
+	UPROPERTY(EditDefaultsOnly, Category="My_Checkpoint")
 	int32 CustomDepthStencilOverride = CUSTOM_DEPTH_TAN;
 };
