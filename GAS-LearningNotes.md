@@ -20453,3 +20453,200 @@ if (FollowTime <= ShortPressThreshold && ControlledPawn)
 > 该站哪由物体自己回答，接口允许它说「我不知道」—— 这就是 `bool` 相对 `void` 的全部价值。
 > 落脚点绑在场景组件上，位置对不对是关卡问题，不是代码问题。
 
+---
+
+## 第一百一十一章 宝箱：世界存档的第二类消费者
+
+### 111.1 目标不是「加个箱子」
+
+宝箱在技术上是存档点的复制品：一个 `UPROPERTY(SaveGame)` 的 `bool`，加一个接口实现，半小时能写完。**它值钱的地方不在技术，在证明力。**
+
+存档点只有一个 `bReached`，看不出这套存档机制是通用的还是为存档点量身定制的。加上宝箱，就有了两类完全不同的物体共用同一套 `IMy_SaveInterface`，演示时能说：
+
+> 「这个箱子我开过了，退出重进，它还是开的，里面的东西不会刷新。」
+
+这句话比「我实现了 SaveGame 序列化」有说服力，因为**它是可见的**。面试官不需要懂 GAS 也能验证。
+
+设计上刻意和存档点**同构**：
+
+| | 存档点 | 宝箱 |
+|---|---|---|
+| 存什么 | `bReached` | `bOpened` |
+| 触发 | Sphere 重叠 | Sphere 重叠 |
+| 读档表现 | 点亮 + 换材质 | 盖子转开 |
+| 存的角度 / 位置 | 不存 | 不存 |
+
+**「开没开」存磁盘，「转到多少度」由它推导。** 这一条是整个类的设计底线 —— 一旦想存角度，就会带来复制不同步、读档播动画、网络抖动一堆问题，而玩家根本看不出区别。
+
+### 111.2 为什么不继承 `AMy_CheckPoint`
+
+`AMy_CheckPoint` 的父类是 `APlayerStart`，这样存档点本身就是合法出生点，不用另外摆一个 `PlayerStart` 跟它对位。
+
+宝箱不能这么干。`ChoosePlayerStart` 遍历的是**所有** `APlayerStart`，继承过来之后箱子也会进候选池 —— 表现是「玩家在箱子里出生」。
+
+所以宝箱直接继承 `AActor`：
+
+```cpp
+class AURA_API AMy_Chest : public AActor,
+                           public IMy_SaveInterface,
+                           public IMy_HighlightInterface
+```
+
+接口是横向能力，继承是纵向身份。**「能被存档」不该要求「是个出生点」。**
+
+### 111.3 组件结构：为什么要一个空根
+
+```
+Root (USceneComponent)          ← 空根，只提供坐标系
+ ├─ ChestMesh (箱体，实体碰撞)
+ ├─ LidMesh   (顶盖，无碰撞)
+ └─ Sphere    (触发区)
+```
+
+两个决定各有原因：
+
+**为什么用空根，而不是让 `ChestMesh` 当根**
+盖子如果挂在箱体下面，会**继承箱体的缩放**。素材的 mesh 如果在蓝图里调过 Scale，盖子会跟着变形。平级就没这个问题。
+
+**为什么盖子不参与碰撞**
+挡人的活交给箱体。盖子只是个装饰，给它碰撞只会让玩家撞到半空中的板子。
+
+### 111.4 `FRotator` 的 `+` 不是旋转复合
+
+这是这一章最容易记错的一条。
+
+`FRotator(Pitch, Yaw, Roll)` 的三个分量对应的轴是：
+
+```
+Pitch → 绕 Y 轴
+Yaw   → 绕 Z 轴
+Roll  → 绕 X 轴
+```
+
+**名字的顺序和 X/Y/Z 是错开的。** 名字来自飞行器语义（Pitch 抬头、Yaw 转头、Roll 侧翻），但填进 `FRotator` 时位置不对应。
+
+盖子上翻是绕「左右方向的轴」转，也就是绕 X → **要填第三个分量 Roll**。填第一个（Pitch）会变成绕 Y 转，表现是盖子像翻书一样左右翻。
+
+更麻烦的是**复合旋转**：
+
+```cpp
+// 错：三个分量各自相加
+LidClosedRotation + LidOpenRotation
+
+// 对：在关盖朝向的局部空间里再转
+const FQuat ClosedQuat = LidClosedRotation.Quaternion();
+const FQuat OpenQuat = ClosedQuat * LidOpenRotation.Quaternion();
+FQuat::Slerp(ClosedQuat, OpenQuat, Alpha).Rotator();
+```
+
+`FRotator` 的 `operator+` 是**数字相加**，不是旋转叠加。欧拉角相加的结果依赖合成顺序（UE 是 Roll → Pitch → Yaw），合成出来的轴和「绕自己的铰链轴翻」根本不是一回事。
+
+> **「绕着某个东西转」这件事，只有四元数能表达。**
+> `FRotator` 适合填参数、适合显示，不适合做数学运算。
+> 非要用 FRotator 的话，正确写法是 `UKismetMathLibrary::ComposeRotators(A, B)` —— 它内部也是转四元数。
+
+用 `Slerp` 而不是 `FMath::Lerp`：后者是三个角度各自线性插值，大角度时中间路径会「绕远路」，90° 看不太出来，180° 就会翻跟头。
+
+### 111.5 动画走 Multicast，不走 OnRep
+
+开箱动画有三个可能的触发点，职责必须分清：
+
+| 入口 | 时机 | 做什么 |
+|---|---|---|
+| `Multicast_PlayLidAnimation` | 服务器开箱，所有端 | `PlayFromStart()` |
+| `OnRep_bOpened` | 客户端收到状态变化 | `SetLidInstant()`，**不播** |
+| `LoadActor` | 读档，只有服务器 | `SetLidInstant()`，**不播** |
+
+**如果在 `OnRep` 里播动画，读档时客户端收到 `bOpened=true` 会触发一次，表现是进门看到所有开过的箱子集体弹一下。**
+
+所以：`Multicast` 是「表现层事件」，`OnRep` 是「状态同步」。**表现只由事件驱动，状态只由同步驱动。**
+
+已知瑕疵（注释里标了）：联机时属性复制先于 RPC，客户端会先跳到开、再播一遍。单机没有复制，不会出现。等做联机优化时再处理。
+
+### 111.6 初始化顺序：`PostInitializeComponents` 早于 Possess 早于 BeginPlay
+
+`180°` 那个 bug 的根源，是这三者的顺序：
+
+```
+Actor Spawn
+  → PostInitializeComponents    ← 组件初始化完，蓝图 Transform 已应用
+  → 玩家 Login → RestartPlayer → Possess → PossessedBy
+      → LoadWorldState → Serialize(数据) → LoadActor(表现)
+  → World BeginPlay             ← 关卡 Actor 的 BeginPlay
+```
+
+**`BeginPlay` 是最后一个。** 而 `PossessedBy` 早于它。
+
+原来的写法把 `LidClosedRotation = LidMesh->GetRelativeRotation()` 放在 `BeginPlay`，于是：
+
+```
+1. LoadActor 执行 → LidClosedRotation 还是默认 0 → 盖子转到 90
+2. BeginPlay 执行 → 读到 90，当成「关盖基准」
+3. SetLidInstant → 90 + 90 = 180
+```
+
+**一次污染，永久生效**，而且不会累积到 270（`LidClosedRotation` 只赋值一次，之后是不动点）。
+
+修复不是「在 `LoadActor` 里加判断跳过」，而是**把赋值挪到正确的位置**：
+
+```cpp
+void AMy_Chest::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	LidClosedRotation = LidMesh->GetRelativeRotation();   // 此刻还没人动过
+	bVisualInitialized = true;
+}
+```
+
+挪完之后 `LoadActor` 就能正常干活了 —— 这才是接口语义该有的样子。
+
+> **判断法则：任何「在 `BeginPlay` 里读初始值、又在别的回调里用它」的代码，都要问一句「那个回调会不会比 BeginPlay 更早」。**
+> 这类 bug 的特征是「第一次正常，重进就错」，看到这个模式就该怀疑初始化顺序。
+
+顺带记一下走过的弯路：一开始判断是 `OnRep` 早于 `BeginPlay`（联机场景确实如此），但**单机没有网络复制，`OnRep` 根本不会被调用** —— 真正早的是 `LoadWorldState`。同一个「时序」结论，两个完全不同的发起者。
+
+### 111.7 新档为什么不会出问题
+
+`LoadWorldState` 开头有一行：
+
+```cpp
+if (SaveGame->bFirstTimeLoadIn) return;
+```
+
+新档走这个 `return`，**`LoadActor` 一次都不会被调用**，所以那个「先表现、再读基准」的错误路径压根不存在。
+
+只有「读档 + 已经开过」这个组合才会踩到 —— 正好是最容易漏测的那条路径。
+
+### 111.8 顺手修掉的一个配置坑
+
+读档跳错地图，根因不在跳图逻辑，在 `Maps` 的**存放位置**：
+
+```
+My_BP_LoadScreenGameMode（子类）   ← 配了 2 条
+MY_BP_AuraGameMode（父类）         ← 0 条
+```
+
+而 `SaveWorldState` 是在**游戏内**跑的（父类），`GetMapNameFromMapAssetName` 拿 0 条的 `Maps` 查不到 → `MapName` 写成空字符串 → UI 空白 + 读档回落 `DefaultMap`。
+
+**两个症状，同一个原因。** 修法是把配置放父类、子类继承。
+
+更根本的判断：**`Maps` / `DefaultMap` / `DefaultPlayerStartTag` 是全局配置，不该放 GameMode。** GameMode 跟着关卡走，而且每个 GameMode 蓝图各存一份。正确位置是 GameInstance / DeveloperSettings / PrimaryDataAsset。
+
+当前靠「配父类 + 子类继承」维持正确，风险是新增一个不继承的 GameMode 时复发。低成本加固：`TravelToMap` 里 `Maps` 查不到时用 `Slot->MapAssetName` 直接 `OpenLevel`，把「功能错误」降级成「显示瑕疵」。
+
+### 111.9 踩坑清单
+
+1. **`FRotator` 的 `+` 是分量相加**，不是旋转复合。盖子上翻是 Roll（第三个分量），不是 Pitch。
+2. **根组件必须标 `UPROPERTY` 并存成成员**。用局部变量 `USceneComponent* Root = CreateDefaultSubobject(...)` 创建，蓝图里选中它 Details 面板是空的，连 Scale 都改不了。
+3. **`OnRep` / `LoadActor` 可能早于 `BeginPlay`**。初始化值要放在 `PostInitializeComponents`。
+4. **`bReplicates = true` 是 `ReplicatedUsing` 生效的前提**，漏了不报错，表现是「主机看到开了，客户端没开」。
+5. **`SetRelativeRotation` 对 Static 移动性的组件无效**，只打一条警告。`UStaticMeshComponent` 默认 Static，改过 Transform 后 UE 会自动转 Movable。
+6. **缩放要改根组件，不要改子组件**。改父级 = 整棵子树等比缩放；改子级 = 只有它自己变，其他组件的 Location 不动，立刻错位。
+7. **蓝图默认值不会覆盖已摆进关卡的实例**。改完蓝图要重新拖，或者手动改实例。
+
+### 111.10 一句话总结
+
+> **存「状态」，不存「表现」。**
+> `bOpened` 进磁盘，盖子的角度从它推导 —— 表现层永远可以重算，状态层只能有一份。
+> 初始化顺序不是细节，是正确性的一部分：**值在哪个函数里读，决定了它在哪个函数里可用。**
+
