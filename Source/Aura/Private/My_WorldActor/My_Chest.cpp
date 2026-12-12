@@ -8,6 +8,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/TimelineComponent.h"
 #include "Curves/CurveFloat.h"
+#include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "My_GameMode/MyGameModeBase.h"
 #include "My_Interraction/My_PlayerInterface.h"
@@ -73,6 +74,10 @@ void AMy_Chest::BeginPlay()
 
 	Sphere->OnComponentBeginOverlap.AddDynamic(this, &AMy_Chest::OnSphereOverlap);
 
+	/* 记下进入关卡的时刻：客户端的初始复制（读档 / 中途加入）一定落在
+	 * 这之后极短时间内，OnRep_bOpened 靠它区分「初始复制」和「游戏内开箱」 */
+	BeginPlayTime = GetWorld()->GetTimeSeconds();
+
 	/* 进关卡时按当前状态摆一次：新档时 bOpened 还是 false，这里什么都不改；
 	 * 读档时 LoadActor 已经摆好了，这里等于再确认一次 */
 	SetLidInstant();
@@ -125,12 +130,23 @@ void AMy_Chest::OnRep_bOpened()
 	 * BeginPlay 末尾自己会调一次 SetLidInstant，状态不会丢 */
 	if (!bVisualInitialized) return;
 
-	/* 只摆终态，不播动画。
-	 * 播动画交给 Multicast —— 否则读档时客户端收到 bOpened=true 也会播一遍，
-	 * 表现就是进门看到所有开过的箱子集体弹一下。
-	 * 已知瑕疵：联机时属性复制先于 RPC，客户端会先跳到开、再播一遍；
-	 * 单机没有复制，不会出现 */
-	if (bOpened)
+	/* 关箱（目前没有这个玩法）：没有对应的 RPC，只能自己摆 */
+	if (!bOpened)
+	{
+		SetLidInstant();
+		return;
+	}
+
+	/* 开箱有两种来源，靠时间窗区分：
+	 *
+	 * 1. 进关卡时的初始复制（读档 / 中途加入）—— 这时没有 Multicast，
+	 *    必须自己摆终态。它一定落在 BeginPlay 之后极短时间内。
+	 *
+	 * 2. 游戏内开箱 —— 属性复制和 RPC 走同一个 ActorChannel，属性先写、RPC 后写，
+	 *    所以这里一定比 Multicast 先执行。如果在这里摆终态，SetLidInstant 里的
+	 *    Timeline->Stop() 会把随后播出的动画直接掐掉 —— 表现就是「没有动画弹开」。
+	 *    这种交给 Multicast，这里不动。 */
+	if (GetWorld()->GetTimeSeconds() - BeginPlayTime < 1.f)
 	{
 		SetLidInstant();
 	}

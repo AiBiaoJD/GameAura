@@ -20650,3 +20650,178 @@ MY_BP_AuraGameMode（父类）         ← 0 条
 > `bOpened` 进磁盘，盖子的角度从它推导 —— 表现层永远可以重算，状态层只能有一份。
 > 初始化顺序不是细节，是正确性的一部分：**值在哪个函数里读，决定了它在哪个函数里可用。**
 
+
+
+---
+
+# 第 112 章：联机存档的三个坑
+
+## 112.1 客户端碰箱子，动画被谁掐掉了
+
+第一次联机测试，客户端碰箱子，箱子确实开了，但**没有开盖动画**，盖子直接弹到 90°。
+
+单机没这个问题，联机才出现。原因不在 Timeline，在**两条通道的到达顺序**。
+
+服务端开箱那一帧做了两件事：
+
+```cpp
+bOpened = true;                 // 属性
+Multicast_PlayLidAnimation();   // RPC
+```
+
+属性复制和 RPC 走的是**同一个 ActorChannel**，属性先写、RPC 后写。客户端解析时也是先处理属性、再处理 RPC。所以客户端**一定**先收到 `OnRep_bOpened`，再收到 `Multicast`。
+
+而 `OnRep_bOpened` 里调了 `SetLidInstant()`：
+
+```cpp
+void AMy_Chest::SetLidInstant()
+{
+    LidTimeline->Stop();     // ← 这里
+    LidMesh->SetRelativeRotation(...);
+}
+```
+
+`Stop()` 把 Timeline 停了。等 `Multicast` 姗姗来迟、准备 `PlayFromStart()` 的时候，Timeline 已经是停的状态，动画播不出来。
+
+### 修法：用时间窗区分两种来源
+
+`OnRep_bOpened` 会被两种情况触发：
+
+1. **进关卡时的初始复制**（读档 / 中途加入）：服务端把 `bOpened` 的当前值一次性发过来，这时没有 `Multicast`，需要自己摆终态；
+2. **游戏内开箱**：服务端改值 + 发 `Multicast`，动画交给 `Multicast`。
+
+`OnRep` 本身不带上下文，它只知道「值变了」，不知道「为什么变」。所以只能靠时间猜：
+
+```cpp
+if (GetWorld()->GetTimeSeconds() - BeginPlayTime < 1.f)
+{
+    SetLidInstant();   // 初始复制
+}
+// 超过 1 秒：游戏内开箱，交给 Multicast，这里不动
+```
+
+`BeginPlayTime` 在 `BeginPlay` 里记。初始复制一定落在 `BeginPlay` 之后几百毫秒内（客户端加载完地图才开始收网络数据），而玩家走到箱子边上至少几秒。1 秒是安全边界。
+
+### 关键认知
+
+**`OnRep` 是「状态同步」的回调，不是「动作」的回调。**
+
+它不关心是谁碰了箱子、为什么 `bOpened` 变成 true，它只关心「这个值从服务端飘过来了」。所以任何依赖「动作语义」的表现（比如播动画），都不该放在 `OnRep` 里 —— 该放在 RPC 里。
+
+## 112.2 客户端碰存档点，为什么出生点不更新
+
+现象：客户端碰存档点，存档点亮了，但退出重进，两个角色都不在这个点出生。主机碰同一个点，出生点就更新。
+
+原因是 `SaveProgress_Implementation` 里那两行：
+
+```cpp
+if (!HasAuthority()) return;
+if (!IsLocallyControlled()) return;   // ★
+```
+
+`IsLocallyControlled()` 问的是「这个 Pawn 是不是本地玩家控制的」。在服务器上：
+
+- 主机的 Pawn → 本地控制 → `true` → 往下走，写 `PlayerStartTag`；
+- 客户端的 Pawn → 远程控制 → `false` → 直接 return。
+
+所以客户端碰存档点，**世界状态（`bReached`）存了，玩家进度（`PlayerStartTag`）没存**。
+
+这个检查是**故意**的：存档里只有一份玩家进度，如果客户端也能写，它就会把主机的等级、属性、出生点覆盖掉。联机时两个人共享一份存档，权限必须收在主机手里。
+
+## 112.3 世界状态和玩家进度是两条线
+
+之前一直没意识到，`bFirstTimeLoadIn` 被当成了两个开关用：
+
+- `LoadProgress` 用它判断「新档还是读档」；
+- `LoadWorldState` 也用它判断「要不要加载世界状态」。
+
+单机时没问题，因为「踩存档点」和「写属性」是同一个人、同一个动作。
+
+联机时这两件事分家了：客户端能改世界状态，但不能写玩家进度。于是出现「世界状态存了，但读档时被 `bFirstTimeLoadIn` 挡住」的怪现象。
+
+修法是把 `LoadWorldState` 的门槛换掉：
+
+```cpp
+// 原来
+if (SaveGame->bFirstTimeLoadIn) return;
+
+// 改成
+if (SaveGame->SavedMaps.IsEmpty()) return;
+```
+
+- 新档第一次进图，`SavedMaps` 空 → 不加载；
+- 开过任何一个箱子 / 踩过任何一个存档点 → `SavedMaps` 非空 → 加载。
+
+`bFirstTimeLoadIn` 回到本职，只管 `LoadProgress`。
+
+### 两条线的分工
+
+| | 玩家进度 | 世界状态 |
+|---|---|---|
+| 存什么 | 等级、XP、属性、技能、出生点 | 每张地图里 `IMy_SaveInterface` 的 `SaveGame` 字段 |
+| 谁写 | 只有主机 | 服务器（客户端碰也算） |
+| 何时写 | 主机踩存档点 | 碰箱子 / 存档点 / 传送门，当场落盘 |
+| 何时读 | `PossessedBy → LoadProgress` | `PossessedBy → LoadWorldState` |
+| 门槛 | `bFirstTimeLoadIn` | `SavedMaps.IsEmpty()` |
+
+### 已知副作用
+
+开箱但不踩存档点就退出，重进时箱子开着，但等级回到 1 级 —— 两条线的节奏不一致。
+
+要消掉，可以在 `AMy_Chest::OnSphereOverlap` 里，`SaveWorldState` 之后顺便让主机玩家存一次进度。暂时没做，先看实际体验。
+
+## 112.4 存档点为什么只能踩一次
+
+`HandleGlowEffects` 里原来有一行：
+
+```cpp
+Sphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+```
+
+点亮之后把球体碰撞关掉，避免站着不动反复触发存档。
+
+单机没问题。联机出问题：**客户端先点亮，服务端的球体也关了，主机再走过去根本触发不了 `OnSphereOverlap`** —— 出生点永远停在旧位置。
+
+修法是「用状态判断」代替「物理关闭」：
+
+```cpp
+void AMy_CheckPoint::OnSphereOverlap(...)
+{
+    ...
+    if (!HasAuthority()) return;
+
+    /* 已经点亮过：世界状态不用再写，但主机玩家重新踩一次仍要更新出生点 */
+    if (bReached)
+    {
+        IMy_PlayerInterface::Execute_SaveProgress(OtherActor, PlayerStartTag);
+        return;
+    }
+
+    bReached = true;
+    MyGameMode->SaveWorldState(GetWorld());
+    IMy_PlayerInterface::Execute_SaveProgress(OtherActor, PlayerStartTag);
+    HandleGlowEffects();
+}
+```
+
+`HandleGlowEffects` 里的 `SetCollisionEnabled(NoCollision)` 删掉。
+
+这样存档点就变成 3A 游戏里那种「可以反复坐的篝火」：
+
+- 第一次踩：点亮 + 写世界状态 + 写出生点；
+- 之后再踩：不重复点亮、不重复写世界状态，只更新出生点。
+
+## 112.5 踩坑清单
+
+1. **属性复制先于 RPC**。同一个 ActorChannel 里，属性先写、RPC 后写，客户端解析顺序固定。依赖「动作语义」的表现要放 RPC，不要放 `OnRep`。
+2. **`OnRep` 没有上下文**。它只报「值变了」，不报「为什么变」。要区分来源只能靠时间窗或额外标记。
+3. **`IsLocallyControlled()` 在服务器上对客户端 Pawn 是 false**。这是 `SaveProgress` 挡住客户端的真正原因，不是 `HasAuthority`。
+4. **一个变量不要当两个开关用**。`bFirstTimeLoadIn` 同时管「属性」和「世界状态」，单机看不出来，联机立刻暴露。
+5. **关碰撞 = 永久失效**。用「状态判断」代替「物理关闭」，否则别人踩过之后你就再也碰不到它了。
+6. **`OpenLevelBySoftObjectPtr` 在 Listen Server 上会踢掉客户端**。它内部走 `ServerTravel`，`bAbsolute` 默认 true，发给客户端的是不带 Host 的裸路径。联机切图要用 `ServerTravel(?listen)` + `ClientTravel(TRAVEL_Relative)`。
+
+## 112.6 一句话总结
+
+> **联机存档的本质是「谁有权写」。**
+> 世界状态谁碰都算，因为它不涉及玩家身份；玩家进度只有主机能写，因为它会覆盖别人。
+> 这两条线一旦共用一个开关，单机看不出问题，联机一定翻车。

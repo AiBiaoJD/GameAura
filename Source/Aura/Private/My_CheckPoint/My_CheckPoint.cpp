@@ -61,6 +61,15 @@ void AMy_CheckPoint::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, A
 	 * 表现就是「亮一下又灭」，所以状态只让服务器写，客户端靠 OnRep 点亮 */
 	if (!HasAuthority()) return;
 
+	/* 已经点亮过：世界状态不用再写，但主机玩家重新踩一次仍要更新出生点。
+	 * 球体不再关碰撞（见 HandleGlowEffects），所以这个分支会反复进 ——
+	 * 这就是「存档点可以重复使用」的实现方式 */
+	if (bReached)
+	{
+		IMy_PlayerInterface::Execute_SaveProgress(OtherActor, PlayerStartTag);
+		return;
+	}
+
 	bReached = true;
 
 	/* 存世界：把 bReached 落盘。
@@ -134,8 +143,9 @@ void AMy_CheckPoint::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 
 void AMy_CheckPoint::HandleGlowEffects()
 {
-	/* 点亮后就不再触发，避免站着不动也反复走一遍存档 */
-	Sphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	/* 不关球体碰撞：关掉之后这个存档点就永远踩不到了。
+	 * 客户端先点亮的话，主机连「重复存档」的机会都没有。
+	 * 重复触发由 OnSphereOverlap 里的 bReached 分支兜住，不会重复写世界状态 */
 
 	UMaterialInstanceDynamic* DynamicMaterialInstance = UMaterialInstanceDynamic::Create(CheckpointMesh->GetMaterial(0), this);
 	CheckpointMesh->SetMaterial(0, DynamicMaterialInstance);

@@ -151,7 +151,10 @@ void AMyGameModeBase::LoadWorldState(UWorld* World)
 	/* 先置位再判断：新档没有世界数据可读，但也不能让后面每次 Possess 都重进一遍 */
 	bWorldStateLoaded = true;
 
-	if (SaveGame->bFirstTimeLoadIn) return;
+	/* 判断依据是「有没有写过世界状态」，不是「有没有存过玩家进度」。
+	 * bFirstTimeLoadIn 只有主机踩存档点才会置 false，而客户端碰箱子 / 存档点时
+	 * SaveWorldState 已经把 SavedMaps 写好了 —— 用前者判断会把客户端的行为一起挡掉 */
+	if (SaveGame->SavedMaps.IsEmpty()) return;
 
 	FString WorldName = World->GetMapName();
 	WorldName.RemoveFromStart(World->StreamingLevelsPrefix);

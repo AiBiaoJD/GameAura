@@ -102,6 +102,10 @@ private:
 	 * 素材的 top 组件在蓝图里可能本身带旋转，不能假设它是 0 */
 	FRotator LidClosedRotation = FRotator::ZeroRotator;
 
+	/* BeginPlay 的时刻，用来区分「进关卡时的初始复制」和「游戏内开箱」。
+	 * 两者都会走 OnRep_bOpened，但只有前者需要自己摆终态 */
+	float BeginPlayTime = 0.f;
+
 	/* 表现层是否已经初始化完。
 	 * 客户端可能在 BeginPlay 之前就收到 bOpened=true 的初始复制并触发 OnRep，
 	 * 那时 LidClosedRotation 还没赋值，SetLidInstant 会把盖子先转到一个错误角度，

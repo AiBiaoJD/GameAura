@@ -4,6 +4,8 @@
 #include "My_CheckPoint/My_Entrance.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "My_GameMode/MyGameModeBase.h"
 #include "My_Interraction/My_PlayerInterface.h"
@@ -52,7 +54,41 @@ void AMy_Entrance::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AAc
 	IMy_PlayerInterface::Execute_SaveProgress(OtherActor, DestinationPlayerStartTag);
 
 	/* 这里不能调 HandleGlowEffects：它会把 Sphere 关掉，门就只能走一次 */
-	UGameplayStatics::OpenLevelBySoftObjectPtr(this, DestinationMap);
+
+	/* 单机和联机切图是两套逻辑。
+	 * OpenLevelBySoftObjectPtr 的 bAbsolute 默认 true，Listen Server 上它内部走
+	 * ServerTravel，发给客户端的是「不带 Host:Port 的裸路径」—— 客户端收到后
+	 * 无处可连，直接掉回主菜单。联机必须 ServerTravel(?listen) +
+	 * 客户端 TRAVEL_Relative 保留当前连接 */
+	UWorld* World = GetWorld();
+	if (World == nullptr) return;
+
+	const ENetMode NetMode = World->GetNetMode();
+	if (NetMode != NM_ListenServer && NetMode != NM_DedicatedServer)
+	{
+		UGameplayStatics::OpenLevelBySoftObjectPtr(this, DestinationMap, true);
+		return;
+	}
+
+	/* 先把路径取出来：ServerTravel 会销毁当前 World，之后 this 就不能用了 */
+	const FString MapPath = DestinationMap.GetLongPackageName();
+
+	/* 客户端必须收到「带主机地址」的目标，否则它不知道该连哪。
+	 * TRAVEL_Relative 会保留当前连接的 127.0.0.1:17777，只换地图名 */
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (APlayerController* PC = It->Get())
+		{
+			// 只处理远程玩家，主机自己不需要
+			if (PC->GetNetConnection() != nullptr)
+			{
+				PC->ClientTravel(MapPath, TRAVEL_Relative);
+			}
+		}
+	}
+
+	/* bAbsolute 必须是 false：ServerTravel 内部发给客户端的 NextURL 才带得上地址 */
+	World->ServerTravel(MapPath + TEXT("?listen"), false);
 }
 
 void AMy_Entrance::HighlightActor()
