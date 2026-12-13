@@ -37,6 +37,8 @@ AMy_Chest::AMy_Chest()
 	LidMesh = CreateDefaultSubobject<UStaticMeshComponent>("LidMesh");
 	LidMesh->SetupAttachment(RootScene);
 	LidMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	/* 盖子是独立组件，stencil 值不会从箱体继承 —— 漏了这行，描边只有下半截 */
+	LidMesh->SetCustomDepthStencilValue(CUSTOM_DEPTH_TAN);
 
 	Sphere = CreateDefaultSubobject<USphereComponent>("Sphere");
 	Sphere->SetupAttachment(RootScene);
@@ -112,6 +114,11 @@ void AMy_Chest::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor
 
 void AMy_Chest::Multicast_PlayLidAnimation_Implementation()
 {
+	/* 开箱瞬间清描边：鼠标可能还停在箱子上，而控制器在「目标没变」时会早退，
+	 * 不会重新调 HighlightActor，描边就会一直挂着。
+	 * 放 Multicast 里是因为它在服务器和所有客户端都执行 */
+	UnHighlightActor();
+
 	if (!LidCurve)
 	{
 		/* 蓝图忘了配曲线：退化成直接到位，至少状态是对的、看得出区别 */
@@ -194,13 +201,16 @@ void AMy_Chest::HighlightActor()
 	/* 开过的箱子不再描边 —— 它已经没有可交互的内容了 */
 	if (!bOpened)
 	{
+		/* 箱体和盖子是两个组件，自定义深度要各开各的 */
 		ChestMesh->SetRenderCustomDepth(true);
+		LidMesh->SetRenderCustomDepth(true);
 	}
 }
 
 void AMy_Chest::UnHighlightActor()
 {
 	ChestMesh->SetRenderCustomDepth(false);
+	LidMesh->SetRenderCustomDepth(false);
 }
 
 void AMy_Chest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

@@ -20824,4 +20824,169 @@ void AMy_CheckPoint::OnSphereOverlap(...)
 
 > **联机存档的本质是「谁有权写」。**
 > 世界状态谁碰都算，因为它不涉及玩家身份；玩家进度只有主机能写，因为它会覆盖别人。
-> 这两条线一旦共用一个开关，单机看不出问题，联机一定翻车。
+> 这两条线一旦共用一个开关，单机看不出问题，联机一定翻车。
+
+---
+
+# 113. 表现层收尾：宝箱描边与存档提示
+
+## 113.1 宝箱描边只有下半截
+
+现象：鼠标扫过宝箱，只有箱体变白，顶盖不亮。
+
+原因是 `ChestMesh` 和 `LidMesh` 是两个**平级的 `UStaticMeshComponent`**，
+`SetCustomDepthStencilValue` 是**每个组件各存一份**的，不会因为挂在同一个根下面
+就共享。`LidMesh` 的 stencil 一直是默认的 0，后处理材质匹配不上 `252` 分支。
+
+```cpp
+LidMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+LidMesh->SetCustomDepthStencilValue(CUSTOM_DEPTH_TAN);   // ← 漏了这行
+```
+
+同时 `HighlightActor` / `UnHighlightActor` 也要各开各的：
+
+```cpp
+ChestMesh->SetRenderCustomDepth(true);
+LidMesh->SetRenderCustomDepth(true);
+```
+
+**stencil 是编号，`SetRenderCustomDepth` 才是开关**，两个都得有。
+
+## 113.2 开箱瞬间的描边残留
+
+开箱时鼠标通常还压在箱子上。控制器 `UpdateHighlight` 里有
+`if (NewActor == ThisHighlightActor) return;` 的早退，射线命中的还是同一个 Actor，
+所以 `HighlightActor` 不会被重新调用 —— 而它的逻辑是「`bOpened` 就不描边」，
+本来能兜住，却没机会跑。结果箱子开了、盖子翻了，白边还挂着。
+
+修法：`Multicast_PlayLidAnimation_Implementation` 开头加 `UnHighlightActor()`。
+放 Multicast 是因为它在服务器和所有客户端都执行，两端都能清干净；
+而读档不会调 Multicast，不会误清。
+
+## 113.3 存档提示 UI 放哪：HUD，不是地图
+
+直觉是「加到地图里」，但有两个问题：
+
+1. 每张图都要摆一份，漏一张就没提示；
+2. 地图里的东西切图就销毁，状态接不上。
+
+**正确位置是 HUD。** HUD 由 GameMode 指定，每张图进来自动创建一份，
+切图不用管；而且它是**每个 PlayerController 一份**，联机时主机和客户端各有一份，
+互不干扰。
+
+但如果是「用完即弃」的一次性提示，也可以让 widget 自己管生死：
+创建 → 播动画 → `Delay` → `Remove from Parent`，不需要任何外部引用管理。
+代价是连续触发会叠，需要全局唯一持有者（HUD）才能挡住。
+
+## 113.4 Visibility 管两件事
+
+| 编辑器显示 | 代码名 | 渲染 | 占布局 | 吃鼠标 |
+|---|---|---|---|---|
+| `Visible` | `Visible` | ✓ | ✓ | ✓ |
+| `Hidden` | `Hidden` | ✗ | ✓ | ✗ |
+| `Collapsed` | `Collapsed` | ✗ | ✗ | ✗ |
+| `Not Hit-Testable (Self Only)` | `HitTestInvisible` | ✓ | ✓ | 自己不吃 |
+| `Not Hit-Testable (Self & All Children)` | `SelfHitTestInvisible` | ✓ | ✓ | 全都不吃 |
+
+`Hidden` 和 `Collapsed` 只差布局：前者留着原来的位置，后者当作不存在。
+收起面板一律用 `Collapsed`。
+
+**「吃鼠标」的机制**：Slate 从最上层往下做命中测试，谁先声明要就归谁。
+一个全屏的 `Canvas Panel` 如果是 `Visible`，整块屏幕都归它 ——
+哪怕它完全透明、上面什么都没有，底下所有点击都收不到。
+
+所以 toast 必须设 `Not Hit-Testable`，否则踩完存档点想点地面走路，点不动。
+
+> 命名是反的：`Self Only` 对应 `HitTestInvisible`，
+> `Self & All Children` 对应 `SelfHitTestInvisible`。认编辑器文案，别记代码名。
+
+## 113.5 Brush 不能拖场景材质
+
+UMG 的 `FSlateBrush.Image` 只接受 **Texture** 或 **Material Domain = User Interface**
+的材质。把场景材质（Domain = Surface）拖进去会弹红框警告，
+点「是」会把那个材质的 Domain 改掉 —— 如果别处还在用它，那边就废了。
+
+Border 根本不需要贴图：`Draw As = Rounded Box` + `Tint`（黑 + Alpha 0.6）
++ `Corner Radius` 就能出半透明圆角底，不依赖任何资产。
+
+## 113.6 从右侧滑入的动画
+
+两条轨道，同一条时间轴：
+
+| 时间 | Translation X | Render Opacity |
+|---|---|---|
+| 0.00 | 420 | 0 |
+| 0.30 | 0 | 1 |
+| 1.80 | 0 | 1 |
+| 2.20 | 0 | 0 |
+
+`Translation X = 420` 是把它推到屏幕右边外面。0.30 那个关键帧设 `Cubic` 插值，
+滑入才有减速感；线性滑动看起来像机械臂。
+
+用 `Render Transform` 而不是 Canvas Slot 的 `Position`：前者只是绘制层位移，
+不触发布局重算；后者每帧改都会让 Canvas 重新排版。
+
+`Delay` 要比动画总时长**长一点**（动画 2.2 就 Delay 2.3），
+否则最后一帧淡出会被 `Remove from Parent` 切掉。
+
+## 113.7 多播委托：一个信号，两个订阅者
+
+疑问：C++ 里已经 `Sphere->OnComponentBeginOverlap.AddDynamic(...)` 绑了存档逻辑，
+蓝图里再加 `On Component Begin Overlap` 会不会重复？
+
+不会。`OnComponentBeginOverlap` 是**多播委托**，天生支持多个订阅者：
+
+```
+球体被踩
+├─→ 蓝图事件（PostInitializeComponents 阶段注册，先跑）→ 判断是谁踩的 → 弹 toast
+└─→ C++ OnSphereOverlap（BeginPlay 注册，后跑）      → 存档逻辑
+```
+
+是「一个信号分发给两条处理线」，不是「同一个逻辑跑两遍」。
+
+**一个真会出问题的点**：`bBindOverlapCallback` 如果被设成 false，
+C++ 那份就不绑了，存档逻辑整个失效 —— 但蓝图事件照样跑、toast 照样弹。
+表现是「提示弹了，但读档发现没存上」，很难查。这个勾保持 true。
+
+## 113.8 为什么提示要用重叠事件，不用 CheckpointReached
+
+`CheckpointReached` 是 C++ 在 `HandleGlowEffects` 里调的，而它前面有
+`if (!HasAuthority()) return;` —— 跑在服务器上，**拿不到「是谁踩的」**。
+结果就是客户端踩点，服务器也调，主机屏幕上冒出一个「已保存」。
+
+重叠事件是**每个端各自本地触发**的，`Other Actor` 天然带着踩点的角色，
+可以判断它是不是本地控制 —— 这是区分「主机本人」和「远程客户端玩家」唯一可靠的依据。
+
+```text
+On Component Begin Overlap
+→ Switch Has Authority → Authority        // 挡掉客户端本地那份
+→ Cast To Pawn → Is Locally Controlled → True   // 挡掉服务器上的远程玩家
+→ Create Widget → Add to Viewport
+```
+
+| 端 | Authority | IsLocallyControlled | 结果 |
+|---|---|---|---|
+| 服务器，主机角色踩 | ✓ | ✓ | 弹 |
+| 服务器，客户端角色踩 | ✓ | ✗ | 不弹 |
+| 客户端，自己角色踩 | ✗ | — | 不弹 |
+
+## 113.9 Details 面板搜索不认 Category
+
+搜索框只匹配**属性名（变量名）**，不匹配 Category 名。过滤逻辑是：
+逐个属性比对 → 不匹配就隐藏 → 某个 Category 下全被隐藏 → 整个 Category 也隐藏。
+
+所以输入 `My_Checkpoint` 这种纯 Category 名，一个属性都对不上，结果是空的。
+
+另外，组件指针（`TObjectPtr<UStaticMeshComponent>`）在面板里会展开成自己的子分类
+（`Static Mesh` / `Replication` / `Advanced`），所以即使过滤生效了，
+看到的也是一堆组件内部分类，不像「按目录列出的属性」。
+
+**可行做法**：搜变量名里共有的词（`Checkpoint`、`Chest`），
+或者滚到面板最底下 —— 自定义 Category 永远排在原生分类之后。
+
+## 113.10 一句话总结
+
+> **表现层的问题，一半出在「谁该拥有它」，一半出在「谁该触发它」。**
+> 提示 UI 该归 HUD（跨地图存在、每个玩家一份），不该归地图；
+> 触发该看重叠事件（每个端本地、知道是谁），不该看服务器上的广播事件。
+> 想清楚这两件事，剩下的只是连线。
