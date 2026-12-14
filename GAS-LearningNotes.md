@@ -20989,4 +20989,174 @@ On Component Begin Overlap
 > **表现层的问题，一半出在「谁该拥有它」，一半出在「谁该触发它」。**
 > 提示 UI 该归 HUD（跨地图存在、每个玩家一份），不该归地图；
 > 触发该看重叠事件（每个端本地、知道是谁），不该看服务器上的广播事件。
-> 想清楚这两件事，剩下的只是连线。
+> 想清楚这两件事，剩下的只是连线。
+
+---
+
+# 114. 村庄地图：地形、材质、导航
+
+## 114.1 不要截别人的地形
+
+素材包带的 demo 地图里有一整块 Landscape，直觉是「抠一块出来用」。不建议，原因三条：
+
+1. **Landscape 是一个整体 Actor**，材质层、样条、高度数据是配套的。截一块之后材质层权重会整片错位。
+2. **`Resize` 是裁边缘，不是取中间**。村庄不在正中间的话会被裁掉一半。
+3. **省下的时间不值得**。新建一个小地形两分钟，截一个不出错的可能要半小时。
+
+正确路线是「新建小的，把需要的东西搬进去」，不是「从大的里面抠」。前者是组装，后者是逆向工程。
+
+**树木同理**：`InstancedFoliageActor` 把所有树存在一个组件里，靠变换矩阵区分，没有「复制一部分」这种操作。要就自己刷。
+
+## 114.2 Landscape 的图层系统
+
+一块地形可以同时有「草地、碎石、石板、农田」，靠刷不同 Layer 决定每一小块地表。
+
+每个 `Xxx_LayerInfo` 是一个图层资源，存着：图层名、物理材质（决定脚步声、粒子）、调试色。真正的贴图在 Landscape Material 里，通过 `Landscape Layer Blend` 节点按名字接进来。
+
+**图层名必须和材质里 `Layer Blend` 节点的名字完全一致**，否则刷不上。
+
+操作：`Landscape` 模式 → `Paint` 标签 → 选 Target Layer → 刷。`Shift + 拖` 是擦除。
+
+几个参数：
+
+| 参数 | 作用 |
+|---|---|
+| `Brush Size` | 笔刷半径，`[` / `]` 调整 |
+| `Brush Falloff` | 边缘衰减。`0` = 硬边（印章），`1` = 全衰减（雾） |
+| `Tool Strength` | 力度，`Ctrl + [` / `]` 调整 |
+
+**刷材质要刷两遍才盖得住** —— 图层是权重混合的，第一遍只是掺进去，第二遍才压过底色。
+
+## 114.3 场景布置不需要艺术细胞，需要规则
+
+新手摆场景最大的问题是「所有东西在同一高度、同一材质、同一亮度」，眼睛找不到信息。解决办法不是学画画，是套三条规则：
+
+**① 围合** —— 村庄必须有边界（树、土坡、围墙）。玩家一看就知道范围到哪。
+
+**② 中心** —— 一个广场 + 一个视觉焦点（篝火、水井、摊位）。视线有落点。
+
+**③ 动线** —— 一条主路从村口通到广场，房子沿路排、门朝路。玩家不用想就知道往哪走。
+
+做完这三条，画面就有了三层信息：
+
+| 层次 | 靠什么区分 |
+|---|---|
+| 近景 | 石板路 vs 草地，材质对比 |
+| 中景 | 门统一朝广场，形成向心感 |
+| 远景 | 土坡 + 树，有围合 |
+
+**眼睛能分出层次，画面就成立。** 这跟画功无关。
+
+## 114.4 水池必须先挖坑
+
+把水面 `Plane` 平贴在地面上，看起来像一块塑料布 —— 因为没有高度差。
+
+正确做法：
+
+```text
+Erase 笔刷在水池位置往下挖 150~200
+水面 Plane 的 Z 调到比地面低 100
+```
+
+水面边缘被地形挡住，才有「水嵌在地里」的感觉。
+
+## 114.5 NavMesh 从碰撞体边缘缩进 AgentRadius
+
+`AgentRadius` 默认 35。NavMesh 会从所有标记为 `Block` 的碰撞体边缘**往里缩 35**。
+
+后果：
+
+- 房子墙根有一条 35cm 宽的无 NavMesh 带，玩家点进去找不到多边形
+- **两个 Block 碰撞体之间的净距必须大于 70**（2 × 35），否则 NavMesh 填不进去，通道消失
+
+「看起来能过人、实际走不过去」基本都是这一条。
+
+**存档点自己也是实体**：`CheckpointMesh` 设了 `QueryAndPhysics` + `Block`，它周围也会被缩进 35。贴着房子放就会把那条缝堵死。
+
+## 114.6 屋顶也有 NavMesh，这是正常的
+
+NavMesh 在**任何可站立的表面**生成 —— 屋顶、箱子顶、平台顶都会长出一块。它是独立岛，和地面不连通（没楼梯），玩家走不上去，不影响地面寻路。
+
+但这个特性会造成一个诡异现象：
+
+**点地面，点击特效跑到天上去了。**
+
+## 114.7 点击特效的位置不是「你点的位置」
+
+`My_Aura_Controller.cpp` 里：
+
+```cpp
+if (UNavigationPath* NavigationPath = UNavigationSystemV1::FindPathToLocationSynchronously(this, Pawn->GetActorLocation(), CachedDestination))
+{
+    ...
+    if (NavigationPath->PathPoints.Num() > 0)
+    {
+        CachedDestination = NavigationPath->PathPoints.Last();   // ← 被路径终点覆盖
+    }
+    bAutoRunning = true;
+}
+UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ClickedNiagaraSystem, CachedDestination);
+```
+
+`PathPoints.Last()` 是 **NavMesh 上的投影点**，不是你点的位置。
+
+所以地面那块没有 NavMesh、而屋顶有的时候，投影会找到屋顶 → 特效在天上。
+
+**顺带发现一个 bug**：这段代码只判断了「返回对象非 null」，没判断 `IsValid()`。`FindPathToLocationSynchronously` **即使路径失败也会返回非 null 对象**，只是 `PathPoints` 为空。于是路径失败时：Spline 被清空、`bAutoRunning = true`、Tick 里对着空 Spline 取方向 —— 表现就是「点了没反应」。
+
+正确写法应该是：
+
+```cpp
+if (NavigationPath->IsValid() && NavigationPath->PathPoints.Num() > 1)
+{
+    ...
+    bAutoRunning = true;
+}
+```
+
+## 114.8 改了地形必须 Build Paths
+
+NavMesh 是**静态数据**，`Runtime Generation` 默认是 `Static`。改了 Landscape 的高度、移动了 `NavMeshBoundsVolume`、挪了房子 —— **都不会自动更新**。
+
+表现就是「看起来平了，但还是走不过去」：地形已经改了，NavMesh 还停在旧状态。
+
+`Build` → `Build Paths`，或者控制台 `RebuildNavigation`。
+
+## 114.9 排查导航问题的顺序
+
+```text
+① Build → Build Paths（90% 的问题到这就好了）
+② 按 P 显示 NavMesh，看目标点脚下有没有绿色
+   ├─ 没有 → 那块没有 NavMesh（坡度 / 体积没盖到 / 碰撞被吃掉）
+   └─ 有   → 继续
+③ 按 ' 切 Region 模式，看颜色是否一致
+   ├─ 不同色 → 孤岛，找那条窄缝（< 70）
+   └─ 同色   → 连通，问题在终点投影
+④ 加日志打印 IsValid() / PathPoints.Num()
+   ├─ Valid=0 → 路径失败，终点投影不到 NavMesh
+   └─ Valid=1 Points=1 → 只找到起点，终点被丢弃
+```
+
+**绿色连续 ≠ 连通** —— 两块绿色被一条缝隔开就是两个岛，颜色一样、都亮着，但路径过不去。
+
+## 114.10 遗留问题
+
+村庄地图（`Content/MyMap/Village.umap`）目前**只能导航到下半部分，上半部分点不到**。
+
+已排除：
+- GameMode / PlayerStart / 角色来源都正常（地下城同配置可跑）
+- `AgentMaxSlope` 已从 44.86 调到 55
+- 上半部分有绿色覆盖
+
+待查方向：
+- 上半部分 NavMesh 是否被房子切碎成多个孤岛
+- 是否有 cell 因坡度被剔除（放大看绿色面有没有小洞）
+- 加日志确认 `PathPoints.Num()`
+
+**对 demo 影响有限** —— 演示动线（村口 → 广场 → 传送门）在下半部分，不影响录制。
+
+## 114.11 一句话总结
+
+> **导航问题的本质是「可走面」和「连通性」两件事，但它们共用一个绿色。**
+> 绿色只回答「这里能不能站」，不回答「能不能从 A 走到 B」。
+> 缩进（AgentRadius）决定缝隙，坡度（Max Slope）决定断裂，静态数据（Build Paths）决定你看到的是不是真的。
