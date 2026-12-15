@@ -24,6 +24,7 @@ public:
 	AAura_Character();
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void OnRep_PlayerState() override;
+	virtual void Die(const FVector& DeathImpulse) override;
 
 	/** Player interface **/
 	virtual int32 FindLevelForXP_Implementation(int32 InXP) override;
@@ -67,13 +68,6 @@ protected:
 
 	/* 把存档里的四维塞进 Spec 再应用（SetByCaller，曲线表给不了任意值） */
 	void ApplyPrimaryAttributesFromSave(const UMy_LoadScreenSaveGame* SaveData) const;
-
-	/* 防重复套 GE：PossessedBy 可能被再触发一次（重新 Possess / 复用 Pawn），
-	 * GE 的 Add 不幂等，套两次主属性翻倍 */
-	bool bDefaultAttributesApplied = false;
-
-	/* 同上，防重复 GiveAbility */
-	bool bAbilitiesRestored = false;
 
 private:
 

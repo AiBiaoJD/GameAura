@@ -94,6 +94,12 @@ void AMy_Aura_Controller::ClientShowDamageNum_Implementation(float DamageAmount,
 	}
 }
 
+void AMy_Aura_Controller::ClientShowDeathUI_Implementation(float Duration)
+{
+	/* 和伤害数字同一层：UI 的创建与显示都在 Controller / 蓝图这边，角色不碰 UI */
+	OnDeathUI(Duration);
+}
+
 
 void AMy_Aura_Controller::AutoRun()
 {

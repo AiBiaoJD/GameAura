@@ -31,10 +31,12 @@ float UMy_MMC_MaxHealth::CalculateBaseMagnitude_Implementation(const FGameplayEf
 	Vigor = FMath::Max(Vigor, 0.0f);
 
 	//CombatInterface是在Character_base中的,这样父类的指针可以调用不同子类的函数
+	/* SourceObject 是弱引用：套这张 GE 的那个 Pawn 销毁之后这里就是空指针（重生时会重算旧 GE） */
 	int32 Level = 1;
-	if (Spec.GetContext().GetSourceObject()->Implements<UMy_CombatInterface>())
+	UObject* SourceObject = Spec.GetContext().GetSourceObject();
+	if (SourceObject && SourceObject->Implements<UMy_CombatInterface>())
 	{
-		Level = IMy_CombatInterface::Execute_GetPlayerLevel(Spec.GetContext().GetSourceObject());
+		Level = IMy_CombatInterface::Execute_GetPlayerLevel(SourceObject);
 	}
 
 	return 100.0f + 8.0f * (Vigor+30.0f) + 10.0f * Level;

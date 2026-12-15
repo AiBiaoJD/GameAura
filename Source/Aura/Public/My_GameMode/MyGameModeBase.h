@@ -11,6 +11,7 @@ class UMy_MVVM_LoadSlot;
 class UMy_AbilityInfo;
 class UMy_CharacterClassInfo;
 class UWorld;
+class APawn;
 /**
  * 主菜单和游戏内的 GameMode
  * 存档的读写都放在这里：VM 只管内存状态，真正碰磁盘的是这一层
@@ -78,6 +79,14 @@ public:
 	FString GetMapNameFromMapAssetName(const FString& MapAssetName) const;
 
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
+
+	/* 死亡到重生的间隔（秒）。死亡提示的停留时间也读这个值。
+	 * EditAnywhere + BlueprintReadWrite：蓝图类默认值、关卡里的 GameMode 覆盖、蓝图图表里都能改，不用碰 C++ */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Respawn")
+	float RespawnDelay = 5.f;
+
+	/* 服务器：玩家死亡后延时重生 —— 断开并销毁旧 Pawn，RestartPlayer 回到存档点 */
+	void ScheduleRespawn(APawn* DeadPawn);
 
 protected:
 

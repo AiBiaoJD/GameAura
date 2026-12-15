@@ -33,6 +33,10 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientShowDamageNum(float DamageAmount, ACharacter* TargetCharacter, bool IsBlockedHit, bool IsCriticalHit);
 
+	/* 死亡提示：Client RPC 只在拥有者客户端执行（主机自己就是本机），不会发给别人 */
+	UFUNCTION(Client, Reliable)
+	void ClientShowDeathUI(float Duration);
+
 	UFUNCTION(BlueprintCallable)
 	void ShowMagicCircle(UMaterialInterface* DecalMaterial = nullptr);
 	UFUNCTION(BlueprintCallable)
@@ -41,6 +45,10 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
+
+	/* 蓝图实现：创建并显示死亡提示（MY_BP_AuraController 里接） */
+	UFUNCTION(BlueprintImplementableEvent)
+	void OnDeathUI(float Duration);
 
 private:
 	UPROPERTY(EditAnywhere, Category = "My_Input")

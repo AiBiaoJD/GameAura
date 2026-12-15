@@ -5,10 +5,13 @@
 
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
 #include "EngineUtils.h"
+#include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "My_GameMode/My_AuraGameInstance.h"
 #include "My_GameMode/My_LoadScreenSaveGame.h"
+#include "My_Controler/My_Aura_Controller.h"
 #include "My_Interraction/My_SaveInterface.h"
 #include "My_UI/ViewModel/My_MVVM_LoadSlot.h"
 #include "Serialization/MemoryReader.h"
@@ -290,6 +293,51 @@ AActor* AMyGameModeBase::ChoosePlayerStart_Implementation(AController* Player)
 	/* 一个都没匹配上：用默认标记的点，再不行用找到的第一个 */
 	/* 不能返回 nullptr，那样玩家会掉到 WorldSettings 的位置（0,0,0） */
 	return DefaultTagActor ? DefaultTagActor : FoundActors[0];
+}
+
+void AMyGameModeBase::ScheduleRespawn(APawn* DeadPawn)
+{
+	/* 客户端没有 GameMode 实例，这里再挡一次是给误调兜底 */
+	if (!HasAuthority() || !IsValid(DeadPawn)) return;
+
+	AController* DeadController = DeadPawn->GetController();
+	if (DeadController == nullptr) return;
+
+	/* 死亡提示归 UI 层：和伤害数字一样由 Controller 的 Client RPC 负责，只发给死者的客户端 */
+	if (AMy_Aura_Controller* AuraController = Cast<AMy_Aura_Controller>(DeadController))
+	{
+		AuraController->ClientShowDeathUI(RespawnDelay);
+	}
+
+	/* 计时器放 GameMode 不放 Pawn：Pawn 在延时期间会被销毁，绑在它身上的计时器会被一起取消。
+	 * 捕弱引用而不是裸指针：5 秒内对象万一没了，裸指针就悬空了 */
+	TWeakObjectPtr<AController> WeakController(DeadController);
+	TWeakObjectPtr<APawn> WeakPawn(DeadPawn);
+
+	FTimerHandle RespawnTimerHandle;
+	GetWorldTimerManager().SetTimer(RespawnTimerHandle, FTimerDelegate::CreateWeakLambda(this,
+		[this, WeakController, WeakPawn]()
+		{
+			AController* Controller = WeakController.Get();
+			if (Controller == nullptr) return;
+
+			/* 先断开控制再销毁旧 Pawn：RestartPlayer 只负责生成新的，不会收拾旧的布娃娃 */
+			if (APawn* OldPawn = WeakPawn.Get())
+			{
+				Controller->UnPossess();
+				OldPawn->Destroy();
+			}
+
+			/* StartSpot 是登录时 UpdatePlayerStartSpot 写下的开局出生点，之后一直不清。
+			 * FindPlayerStart 里 ShouldSpawnAtStartSpot 看到它非空就直接返回，ChoosePlayerStart
+			 * 根本不会被调用 —— 不清掉的话重生会回到开局点而不是最近的存档点 */
+			Controller->StartSpot = nullptr;
+
+			/* 引擎标准重生入口：FindPlayerStart → ChoosePlayerStart 按 GameInstance 里的
+			 * PlayerStartTag 挑存档点 → 生成新 Pawn → Possess → PossessedBy 里 LoadProgress 读档。
+			 * 世界状态不重读（bWorldStateLoaded 已经是 true），所以世界停在死亡那一刻 */
+			RestartPlayer(Controller);
+		}), RespawnDelay, false);
 }
 
 void AMyGameModeBase::BeginPlay()

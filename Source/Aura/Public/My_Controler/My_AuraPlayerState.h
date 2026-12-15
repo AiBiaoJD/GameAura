@@ -59,6 +59,12 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientNotifyLevelUp(int32 NewLevel);
 
+	/* 服务器：属性 GE / 技能是否已经在这个 PlayerState 的 ASC 上初始化过。
+	 * ASC 挂在 PlayerState 上，死亡重生只换 Pawn 不换 ASC —— 守卫必须放这里，
+	 * 放 Pawn 上每次重生都是新对象，等于没有守卫 */
+	bool bAttributesInitialized = false;
+	bool bAbilitiesRestored = false;
+
 	UPROPERTY(EditDefaultsOnly)
 	TObjectPtr<UMy_LevelUpInfo> LevelUpInfo;
 

@@ -21268,3 +21268,167 @@ AgentMaxSlope=55.000000      # 默认 44.86
 地图只保留 `Content/MyMap/Village.umap` 这一份。
 
 如果以后还要查，从 115.7 的两个实验开始，别再从「调参数」开始。
+
+---
+
+# 第 116 章 死亡重生：崩溃修复、死亡 UI、敌人不再攻击尸体
+
+## 116.1 设计目标
+
+- 玩家死亡 → 死亡提示停留 `RespawnDelay` 秒 → 回到**最新存档点**重生，等级 / 属性 / 技能全部保留
+- 主机和客户端都要能用；死亡提示只给死者自己的客户端看
+- 敌人不能在玩家死后继续对着尸体平 A
+
+## 116.2 崩溃根因：旧 Secondary GE 的 SourceObject 变空
+
+现象：客户端玩家被打死，服务器报 `FAggregator::AddAggregatorMod` 相关崩溃（MMC 里空指针）。
+
+完整链路：
+
+1. ASC / AttributeSet 挂在 **PlayerState** 上，死亡重生只换 Pawn，ASC 不换
+2. 旧 Pawn 身上那张 Secondary GE（`Default_My_GE_SecondAttribute_Aura_C`）的 `SourceObject`
+   是**弱引用**（`AddSourceObject(this)` → `MakeWeakObjectPtr`），旧 Pawn `Destroy()` 后变 null
+3. 新 Pawn 走 `LoadProgress` → 套 Primary GE → `AddAggregatorMod` **无条件 `BroadcastOnDirty()`**
+4. 触发旧 Secondary GE 的 `OnMagnitudeDependencyChange` 重算
+5. `UMy_MMC_MaxMana::CalculateBaseMagnitude_Implementation` 里
+   `GetSourceObject()->Implements<UMy_CombatInterface>()` 解引用空指针 → 崩
+
+为什么「主机那次没崩」：那一轮 `GetInGameSaveData()` 返回 null（GI 的 `LoadSlotName` 为空），
+`if (!SaveData) return;` 提前 return，根本没套 GE。**带档的主机走同一条崩溃链**，所以修复对两者都必要。
+
+为什么客户端必崩：服务器上客户端 Pawn `!IsLocallyControlled()` 恒真 →
+`Super::InitializeDefaultAttribute()` 无条件套默认 GE → 必进上面那条链。
+
+## 116.3 修复
+
+**守卫从 Pawn 挪到 PlayerState**（`AMy_AuraPlayerState::bAttributesInitialized` / `bAbilitiesRestored`）：
+
+- ASC 属于 PlayerState，重生只换 Pawn；守卫放 Pawn 上每次重生都是新对象，等于没有守卫
+- 没有守卫的后果：主属性 GE 的 modifier 是 Additive，再套一遍就翻倍；技能再 Give 一遍就是双份
+
+**`LoadProgress` 重生分支**：
+
+```cpp
+if (MyPlayerState->bAttributesInitialized)
+{
+    RefreshSecondaryAttributes(true);   // 摘旧 Secondary GE → 用新 Pawn 重套 → 血蓝回满
+    return;
+}
+```
+
+**为什么只重套 Secondary，不重套 Primary / Vital**：
+
+| 属性 | 是否读 SourceObject | 重套的后果 |
+|---|---|---|
+| Primary | 否（SetByCaller 四维） | Additive 会翻倍，且会冲掉加点 |
+| Vital（血/蓝当前值） | 否 | 不需要，`SetHealth(MaxHealth)` 直接回满即可 |
+| Secondary（MaxHealth / MaxMana） | **是**（MMC 取 Pawn 等级） | 旧 GE 的 SourceObject 已空，必须换成新 Pawn 重套 |
+
+等级能保留是因为 `Execute_GetPlayerLevel` 转发到 PlayerState，跨重生还在（所以 468 不变）。
+
+**MMC 兜底**：两个 MMC 都先取 `UObject* SourceObject = Spec.GetContext().GetSourceObject();`
+判空再 `Implements<UMy_CombatInterface>()`。顺手修正 `My_MMC_MaxMana` 的
+`TargetTag` 原来误写成 `CapturedSourceTags`，应为 `CapturedTargetTags`。
+
+**`My_InitAbilityActorInfo` 的 `check(AuraPlayerState)` 改判空返回**：
+服务器 `UnPossess` 会把 Pawn 的 PlayerState 置空，这个空值会复制到客户端并触发
+`OnRep_PlayerState` —— 重生断开旧 Pawn 那一刻客户端就会收到 nullptr。
+
+## 116.4 重生调度：`AMyGameModeBase::ScheduleRespawn`
+
+`AAura_Character::Die` 只上报「我死了」（`if (!HasAuthority()) return;`），
+重生和死亡提示都交给 GameMode 编排。
+
+**计时器放 GameMode，不放 Pawn**：Pawn 在延时期间会被销毁，绑在它身上的计时器会被一起取消。
+捕获用 `TWeakObjectPtr` + `FTimerDelegate::CreateWeakLambda`（`this` 弱引用），5 秒内对象没了也不会悬空。
+
+`SetTimer(Handle, Delegate, RespawnDelay, false)` 的语义：
+
+- 第 3 参数是**延时**：t = 0 设置，**t = RespawnDelay 才触发**，0~5 秒内 lambda 一行都不跑
+- `bLoop = false`：只触发一次
+- 所以尸体在 0~5 秒内**仍然存在于关卡里**（这也是 116.6 的原因）
+
+lambda 里按顺序（同一帧同步跑完）：
+
+```cpp
+if (APawn* OldPawn = WeakPawn.Get())
+{
+    Controller->UnPossess();
+    OldPawn->Destroy();          // 尸体到这一刻才消失
+}
+Controller->StartSpot = nullptr; // 必须清，否则回开局点而不是存档点
+RestartPlayer(Controller);       // FindPlayerStart → ChoosePlayerStart → 生成 → Possess → LoadProgress
+```
+
+**为什么清 `StartSpot`**：它是登录时 `UpdatePlayerStartSpot` 写下的开局出生点，之后一直不清。
+`FindPlayerStart` 里 `ShouldSpawnAtStartSpot` 看到非空就直接返回它，`ChoosePlayerStart` 根本不会被调用。
+
+**世界状态不重读**：`bWorldStateLoaded` 已经是 true，所以世界停在死亡那一刻。
+
+## 116.5 死亡 UI：Client RPC → 蓝图事件
+
+C++ 侧（`My_Aura_Controller.h/.cpp`）：
+
+```cpp
+UFUNCTION(Client, Reliable) void ClientShowDeathUI(float Duration);  // 只发给拥有者客户端
+UFUNCTION(BlueprintImplementableEvent) void OnDeathUI(float Duration); // 蓝图实现
+```
+
+`ScheduleRespawn` 里 `Cast<AMy_Aura_Controller>(DeadController)->ClientShowDeathUI(RespawnDelay)`。
+
+蓝图 `MY_BP_AuraController` 的 `OnDeathUI(Duration)`：Create Widget → Set Duration →
+Add to Viewport（ZOrder 20）。`My_WBP_DeathScreen` 只狼风结构：
+
+- 根 Canvas Panel（动画改根的 **Render Opacity** 做淡入淡出）
+- `Image_Dim`：全屏 Stretch，默认白色方图 + Color and Opacity = (0,0,0,~0.55) 半透明黑遮罩
+- `Img_Death`：透明底死字（保留红字红框），全屏 Stretch 或居中 640×640
+- 全屏层 Visibility 设 **Not Hit-Testable (Self & All Children)**（= C++ 的 `HitTestInvisible`），
+  否则遮罩会吃掉鼠标；`SelfHitTestInvisible` 是 **Not Hit-Testable (Self Only)**
+- 动画流程：Construct → Play `Anim_FadeIn`(0.3s) → Delay(`Duration - 0.6`) → Play `Anim_FadeOut`(0.3s)
+  → Delay(0.3) → RemoveFromParent
+
+**`RespawnDelay` 改 `EditAnywhere, BlueprintReadWrite`**：编辑器可调，且同时控制
+「尸体存在时间 / 死亡 UI 停留 / 重生时刻」三件事，想分开控制就得拆参数。
+
+**透明贴图注意**：ImageGen 的 `background="transparent"` 实际输出无 alpha（棋盘格烘焙进像素），
+透明底图是用纯 Python 按 redness = R - max(G,B) 算 alpha 重写 RGBA PNG 抠出来的；
+换图后 UE 里要右键 Texture → Reimport。
+
+## 116.6 敌人攻击尸体
+
+现象：玩家（主机/客户端）死亡后，近战哥布林仍持续对着尸体平 A。
+
+根因：`UMy_BTService_FindNearestPlayer::TickNode` 选目标时只判 `IsValid` + `SearchRadius`：
+
+```cpp
+UGameplayStatics::GetAllActorsWithTag(OwningPawn, TargetTag, ActorWithTag); // TargetTag = "Player"
+if (IsValid(Actor) && IsValid(OwningPawn)) { ... }
+```
+
+而 `AMyCharacter_Base::MulticastHandleDeath` 只做了物理模拟、胶囊 `NoCollision`、溶解、
+`bDead = true`、广播 `OnDeath` —— **Pawn 没销毁，`"Player"` 标签也没摘**。
+0~5 秒内尸体依然能被 `GetAllActorsWithTag` 找到，黑板 `TargettToFollow` 一直指着它。
+
+修复（`My_BTService_FindNearestPlayer.cpp`）：
+
+```cpp
+if (Actor->Implements<UMy_CombatInterface>() && IMy_CombatInterface::Execute_IsDead(Actor)) continue;
+```
+
+- 还有活人 → 自动改选最近的活人；全死 → `ClosestActor = nullptr` 写回黑板，
+  行为树 MoveTo / 攻击分支失败，敌人待机
+- 重生后是新 Pawn（`bDead = false`），自动重新锁定
+- AI 只在服务器跑；`bDead` 在 Multicast 里服务器也会置 true，所以主机/客户端玩家都覆盖
+
+**为什么不摘 `"Player"` 标签**：标签被 `My_AuraAbilitySystemLibrary` 友伤判断、
+`My_AuraEffectActor` 等多处依赖，用 `IsDead` 语义更干净。
+
+**兜底**：`My_ExeCalc_Damage` 已有 `IsDead` 过滤，尸体不吃伤害；
+若攻击蓝图任务 `My_BTT_Attack_Enemy` 不读黑板目标就 `TryActivateAbilitiesByTag`，
+可在任务开头加「目标为空或 IsDead → `FinishExecute(false)`」。
+
+## 116.7 一句话总结
+
+> **重生只换 Pawn，不换 PlayerState 上的 ASC —— 所以守卫放 PlayerState，
+> 需要重套的只有 SourceObject 指着旧 Pawn 的 Secondary GE；
+> 尸体在计时器到点前一直活着，选目标就必须自己过滤 IsDead。**

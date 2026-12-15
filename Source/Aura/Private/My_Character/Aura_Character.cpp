@@ -82,6 +82,21 @@ void AAura_Character::OnRep_PlayerState()
 	My_InitAbilityActorInfo();
 }
 
+void AAura_Character::Die(const FVector& DeathImpulse)
+{
+	Super::Die(DeathImpulse);
+
+	/* Die 只在服务器跑（HandleIncomingDamage 只处理服务器变化的 IncomingDamage）。
+	 * 这里再判一次是兜底：客户端本地调用不该触发重生调度 */
+	if (!HasAuthority()) return;
+
+	/* 角色只上报「我死了」，重生和死亡提示都归规则层（GameMode）编排 */
+	if (AMyGameModeBase* MyGameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(this)))
+	{
+		MyGameMode->ScheduleRespawn(this);
+	}
+}
+
 void AAura_Character::My_InitAbilityActorInfo()
 {
 	/* 只做「接线」：把 ASC 和 PlayerState / Character 绑好，然后广播。
@@ -89,8 +104,11 @@ void AAura_Character::My_InitAbilityActorInfo()
 	 * 服务器和客户端都会调这个函数，所以每一步都必须是幂等的 */
 
 	//1.Init ability actor info for sever
+	/* 服务器 UnPossess 会把 Pawn 的 PlayerState 置空，而 PlayerState 是带 RepNotify 的复制属性，
+	 * 这个空值会复制到客户端并触发 OnRep_PlayerState —— 重生断开旧 Pawn 的那一刻客户端就会收到 nullptr。
+	 * 此时角色正在被销毁，没有可接线的对象，直接返回 */
 	AMy_AuraPlayerState* AuraPlayerState = GetPlayerState<AMy_AuraPlayerState>();
-	check(AuraPlayerState);
+	if (AuraPlayerState == nullptr) return;
 	AuraPlayerState->GetAbilitySystemComponent()->InitAbilityActorInfo(AuraPlayerState, this);
 
 	//2.当AbilityActorInfo设置后,就使用AbilityActorinfoSet(),进行代码耦合
@@ -130,10 +148,21 @@ void AAura_Character::LoadProgress()
 	/* 客户端不参与：属性 / 等级都靠复制，本地算一遍只会先闪一下默认值 */
 	if (!HasAuthority()) return;
 
-	/* PossessedBy 可能被再触发一次（重新 Possess / 复用 Pawn），
-	 * GE 的 Add 不幂等，套两次主属性就翻倍 */
-	if (bDefaultAttributesApplied) return;
-	bDefaultAttributesApplied = true;
+	AMy_AuraPlayerState* MyPlayerState = GetPlayerState<AMy_AuraPlayerState>();
+	if (!MyPlayerState) return;
+
+	/* 守卫挂在 PlayerState 上而不是 Pawn 上：ASC / AttributeSet 属于 PlayerState，
+	 * 死亡重生只换 Pawn 不换 ASC —— 挂 Pawn 上每次重生都是新对象，等于没守卫。
+	 * 重生时等级 / 属性 / 技能都还在 ASC 里，再套一遍默认 GE 主属性会翻倍 */
+	if (MyPlayerState->bAttributesInitialized)
+	{
+		/* 但身上那张 Secondary GE 的 SourceObject 是弱引用，指着已经销毁的旧 Pawn，
+		 * 不重套的话下次重算（升级 / 加点）MMC 会取到空指针。
+		 * 摘掉旧的用新 Pawn 重套，血蓝顺手回满 */
+		RefreshSecondaryAttributes(true);
+		return;
+	}
+	MyPlayerState->bAttributesInitialized = true;
 
 	/* 存档只属于主机。服务器上每个玩家的 Pawn 都会被 Possess，
 	 * 不判断就会把主机的进度套给所有人。客户端玩家一律走曲线表默认值 */
@@ -155,13 +184,10 @@ void AAura_Character::LoadProgress()
 
 	/* 读档：先恢复等级 / 经验 / 点数。
 	 * 顺序不能反：次属性的 MMC 会读等级，晚了会算到旧值 */
-	if (AMy_AuraPlayerState* MyPlayerState = GetPlayerState<AMy_AuraPlayerState>())
-	{
-		MyPlayerState->SetLevel(SaveData->PlayerLevel);
-		MyPlayerState->SetXP(SaveData->XP);
-		MyPlayerState->SetAttributePoint(SaveData->AttributePoint);
-		MyPlayerState->SetSpellPoint(SaveData->SpellPoint);
-	}
+	MyPlayerState->SetLevel(SaveData->PlayerLevel);
+	MyPlayerState->SetXP(SaveData->XP);
+	MyPlayerState->SetAttributePoint(SaveData->AttributePoint);
+	MyPlayerState->SetSpellPoint(SaveData->SpellPoint);
 
 	// 忘了配 SetByCaller 版主属性 GE 就退回曲线表，否则四维是 0，次属性会算成负的
 	if (!LoadPrimaryAttributeEffectClass)
@@ -216,10 +242,10 @@ void AAura_Character::RestoreAbilities()
 {
 	if (!HasAuthority()) return;
 
-	/* PossessedBy 可能被再触发一次（重新 Possess / 复用 Pawn），
-	 * GAS 不去重，技能给两次就是双倍伤害 */
-	if (bAbilitiesRestored) return;
-	bAbilitiesRestored = true;
+	/* 技能挂在 PlayerState 的 ASC 上，重生时还在 —— 再给一遍就是双份技能 */
+	AMy_AuraPlayerState* MyPlayerState = GetPlayerState<AMy_AuraPlayerState>();
+	if (!MyPlayerState || MyPlayerState->bAbilitiesRestored) return;
+	MyPlayerState->bAbilitiesRestored = true;
 
 	UMy_AuraAbilitySystemComponent* AuraASC = Cast<UMy_AuraAbilitySystemComponent>(AbilitySystemComponent);
 	if (!AuraASC) return;
