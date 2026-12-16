@@ -100,6 +100,12 @@ void AMy_Aura_Controller::ClientShowDeathUI_Implementation(float Duration)
 	OnDeathUI(Duration);
 }
 
+void AMy_Aura_Controller::ClientShowLootToast_Implementation(const FString& ItemName, int32 Count)
+{
+	/* 和死亡 UI 同一层：C++ 只负责把「谁捡了什么」送到拥有者客户端，具体 Widget 在蓝图里接 */
+	OnLootToast(ItemName, Count);
+}
+
 
 void AMy_Aura_Controller::AutoRun()
 {

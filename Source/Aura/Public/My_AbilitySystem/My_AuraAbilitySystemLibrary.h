@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Data/My_CharacterClassInfo.h"
+#include "My_AbilitySystem/Data/My_LootTable.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "My_AuraAbilitySystemLibrary.generated.h"
 
@@ -159,4 +160,17 @@ public:
 	// 经过旋转得到的均匀方向向量
 	UFUNCTION(BlueprintCallable, Category="Aura|Math")
 	static TArray<FVector> GetEvenSpreadDirections(const FVector& Forward, const FVector& RotateAxis, float TotalSpreadAngle, int32 Count);
+
+	/*
+	 * Loot 掉落
+	 */
+	/* 从 GameMode 取掉落表 / 物品表（只在服务器有值：客户端没有 GameMode） */
+	static UDataTable* GetLootTable(const UObject* WorldContextObject);
+	static UDataTable* GetItemTable(const UObject* WorldContextObject);
+
+	/* 按敌人类在掉落表里找对应行：表里没配这只怪就返回 nullptr（= 不掉落） */
+	static const FMy_LootTableRow* FindLootRowForEnemy(const UObject* WorldContextObject, UClass* EnemyClass);
+
+	/* 纯规则：按怪物等级 roll 掉落结果（不生成 Actor、不碰世界，方便单独测试） */
+	static TArray<FMy_LootDrop> RollLoot(const FMy_LootTableRow& LootRow, int32 EnemyLevel, FRandomStream& RandomStream);
 };

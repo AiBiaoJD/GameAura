@@ -536,3 +536,104 @@ TArray<FVector> UMy_AuraAbilitySystemLibrary::GetEvenSpreadDirections(const FVec
 	}
 	return ResultDirs;
 }
+
+/*
+ * Loot 掉落
+ */
+UDataTable* UMy_AuraAbilitySystemLibrary::GetLootTable(const UObject* WorldContextObject)
+{
+	const AMyGameModeBase* GameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(WorldContextObject));
+	return GameMode ? GameMode->LootTable : nullptr;
+}
+
+UDataTable* UMy_AuraAbilitySystemLibrary::GetItemTable(const UObject* WorldContextObject)
+{
+	const AMyGameModeBase* GameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(WorldContextObject));
+	return GameMode ? GameMode->ItemTable : nullptr;
+}
+
+const FMy_LootTableRow* UMy_AuraAbilitySystemLibrary::FindLootRowForEnemy(const UObject* WorldContextObject, UClass* EnemyClass)
+{
+	UDataTable* LootTable = GetLootTable(WorldContextObject);
+	if (LootTable == nullptr || EnemyClass == nullptr) return nullptr;
+
+	/* 遍历所有行找 EnemyClass 匹配的那行。表就几十行，每次死亡扫一遍完全够；
+	 * 用 IsChildOf 是为了以后做「精英哥布林」这种子类也能继承父类的掉落 */
+	for (const TPair<FName, uint8*>& Pair : LootTable->GetRowMap())
+	{
+		const FMy_LootTableRow* Row = reinterpret_cast<const FMy_LootTableRow*>(Pair.Value);
+		if (Row != nullptr && Row->EnemyClass != nullptr && EnemyClass->IsChildOf(Row->EnemyClass))
+		{
+			return Row;
+		}
+	}
+	return nullptr;
+}
+
+TArray<FMy_LootDrop> UMy_AuraAbilitySystemLibrary::RollLoot(const FMy_LootTableRow& LootRow, int32 EnemyLevel, FRandomStream& RandomStream)
+{
+	/* 用 TMap 按物品 ID 合并：同一物品被抽中多次只出一条，数量相加 */
+	TMap<FName, FMy_LootDrop> MergedDrops;
+
+	for (const FMy_LootPool& Pool : LootRow.Pools)
+	{
+		/* 1) 先决定这个池抽几次（在 MinRolls~MaxRolls 之间随机） */
+		const int32 MinRolls = FMath::Max(0, Pool.MinRolls);
+		const int32 MaxRolls = FMath::Max(MinRolls, Pool.MaxRolls);
+		const int32 Rolls = RandomStream.RandRange(MinRolls, MaxRolls);
+
+		for (int32 RollIndex = 0; RollIndex < Rolls; ++RollIndex)
+		{
+			/* 2) 按等级门槛过滤候选，并累计总权重 */
+			float TotalWeight = 0.f;
+			for (const FMy_LootEntry& Entry : Pool.Entries)
+			{
+				if (Entry.Weight <= 0.f) continue;
+				if (EnemyLevel < Entry.MinLevel) continue;
+				if (Entry.MaxLevel > 0 && EnemyLevel > Entry.MaxLevel) continue;
+				TotalWeight += Entry.Weight;
+			}
+			if (TotalWeight <= 0.f) continue;
+
+			/* 3) 掷一个 [0, TotalWeight) 的数，看落在哪个条目上（权重越大越容易被抽中） */
+			float Pick = RandomStream.FRandRange(0.f, TotalWeight);
+			const FMy_LootEntry* ChosenEntry = nullptr;
+			for (const FMy_LootEntry& Entry : Pool.Entries)
+			{
+				if (Entry.Weight <= 0.f) continue;
+				if (EnemyLevel < Entry.MinLevel) continue;
+				if (Entry.MaxLevel > 0 && EnemyLevel > Entry.MaxLevel) continue;
+
+				Pick -= Entry.Weight;
+				if (Pick < 0.f)
+				{
+					ChosenEntry = &Entry;
+					break;
+				}
+			}
+			if (ChosenEntry == nullptr) continue;
+
+			/* 4) ItemRow 没填 = Empty 条目：这次什么都没掉 */
+			const FName ItemId = ChosenEntry->ItemRow.RowName;
+			if (!ChosenEntry->ItemRow.DataTable || ItemId.IsNone()) continue;
+
+			/* 5) 在 MinCount~MaxCount 之间掷数量，再按物品合并 */
+			const int32 MinCount = FMath::Max(1, ChosenEntry->MinCount);
+			const int32 MaxCount = FMath::Max(MinCount, ChosenEntry->MaxCount);
+			const int32 Count = RandomStream.RandRange(MinCount, MaxCount);
+
+			FMy_LootDrop& Drop = MergedDrops.FindOrAdd(ItemId);
+			Drop.ItemRow = ChosenEntry->ItemRow;
+			Drop.Count += Count;
+		}
+	}
+
+	/* TMap::Array() 返回的是 TPair<Key, Value> 数组，这里只要 Value（掉落结果） */
+	TArray<FMy_LootDrop> Result;
+	Result.Reserve(MergedDrops.Num());
+	for (const TPair<FName, FMy_LootDrop>& Pair : MergedDrops)
+	{
+		Result.Add(Pair.Value);
+	}
+	return Result;
+}

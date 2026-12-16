@@ -24,6 +24,7 @@ void AMy_AuraPlayerState::GetLifetimeReplicatedProps(TArray<class FLifetimePrope
 	DOREPLIFETIME(AMy_AuraPlayerState, XP);
 	DOREPLIFETIME(AMy_AuraPlayerState, AttributePoint);
 	DOREPLIFETIME(AMy_AuraPlayerState, SpellPoint);
+	DOREPLIFETIME(AMy_AuraPlayerState, Inventory);
 }
 
 UAbilitySystemComponent* AMy_AuraPlayerState::GetAbilitySystemComponent() const
@@ -120,5 +121,34 @@ void AMy_AuraPlayerState::AddSpellPoint(int32 number)
 {
 	SpellPoint += number;
 	OnSpellPointChanged.Broadcast(SpellPoint);
+}
+
+void AMy_AuraPlayerState::AddItem(FName ItemId, int32 Count)
+{
+	/* 背包只在服务器改：客户端改的只是本地副本，下一次属性复制就被服务器覆盖 */
+	if (!HasAuthority() || ItemId.IsNone() || Count <= 0) return;
+
+	/* 已经有这件物品就叠数量，没有就新加一格 */
+	for (FMy_InventoryEntry& Entry : Inventory)
+	{
+		if (Entry.ItemId == ItemId)
+		{
+			Entry.Count += Count;
+			return;
+		}
+	}
+
+	FMy_InventoryEntry& NewEntry = Inventory.AddDefaulted_GetRef();
+	NewEntry.ItemId = ItemId;
+	NewEntry.Count = Count;
+}
+
+int32 AMy_AuraPlayerState::GetItemCount(FName ItemId) const
+{
+	for (const FMy_InventoryEntry& Entry : Inventory)
+	{
+		if (Entry.ItemId == ItemId) return Entry.Count;
+	}
+	return 0;
 }
 

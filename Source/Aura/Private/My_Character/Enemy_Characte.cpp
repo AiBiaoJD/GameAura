@@ -14,6 +14,9 @@
 #include "Aura/Public/My_AbilitySystem/My_AuraAbilitySystemLibrary.h"
 #include "Aura/Public/My_AbilitySystem/My_AuraAttributeSet.h"
 #include "My_AI/My_AuraAIController.h"
+#include "Engine/World.h"
+#include "My_AbilitySystem/Data/My_LootTable.h"
+#include "My_EffectActor/My_LootPickup.h"
 
 void AEnemy_Characte::HighlightActor()
 {
@@ -47,7 +50,61 @@ void AEnemy_Characte::Die(const FVector& DeathImpulse)
 	SetLifeSpan(LifeSpan);
 	if (AuraAIController)
 		AuraAIController->GetBlackboardComponent()->SetValueAsBool(FName("Dead"), true);
+
+	/* 掉落只在服务器掷：客户端没有 GameMode，也拿不到掉落表 */
+	if (HasAuthority())
+	{
+		SpawnLoot();
+	}
+
 	Super::Die(DeathImpulse);
+}
+
+void AEnemy_Characte::SpawnLoot()
+{
+	/* 1) 按自己的类去掉落表里找行：表里没配这只怪 → 不掉落 */
+	const FMy_LootTableRow* LootRow = UMy_AuraAbilitySystemLibrary::FindLootRowForEnemy(this, GetClass());
+	if (LootRow == nullptr) return;
+
+	/* 2) 掷掉落结果：纯规则函数，不碰世界，方便单独测试 */
+	FRandomStream RandomStream(FMath::Rand());
+	const TArray<FMy_LootDrop> Drops = UMy_AuraAbilitySystemLibrary::RollLoot(*LootRow, Level, RandomStream);
+	if (Drops.Num() == 0) return;
+
+	/* 3) 按物品表里的 PickupClass 在尸体周围散开生成掉落物 */
+	UDataTable* ItemTable = UMy_AuraAbilitySystemLibrary::GetItemTable(this);
+	if (ItemTable == nullptr) return;
+
+	const float CapsuleHalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector BaseLocation = GetActorLocation() - FVector(0.f, 0.f, CapsuleHalfHeight); // 落到脚底
+
+	/* 散布半径/高度/调试球配在掉落表这一行里，按怪单独调 */
+	const float SpawnRadius = FMath::Max(0.f, LootRow->SpawnRadius);
+	const float SpawnHeight = FMath::Max(0.f, LootRow->SpawnHeight);
+	const bool bDrawDebug = LootRow->bDebugDrawSpawn;
+
+	for (const FMy_LootDrop& Drop : Drops)
+	{
+		if (Drop.ItemRow.RowName.IsNone()) continue;
+
+		const FMy_ItemRow* ItemRow = ItemTable->FindRow<FMy_ItemRow>(Drop.ItemRow.RowName, TEXT("AEnemy_Characte::SpawnLoot"));
+		if (ItemRow == nullptr || ItemRow->PickupClass == nullptr) continue;
+
+		const FVector Offset = FVector(FMath::FRandRange(-SpawnRadius, SpawnRadius), FMath::FRandRange(-SpawnRadius, SpawnRadius), SpawnHeight);
+		const FVector SpawnLocation = BaseLocation + Offset;
+		AActor* PickupActor = GetWorld()->SpawnActor<AActor>(ItemRow->PickupClass, SpawnLocation, FRotator::ZeroRotator);
+
+		if (bDrawDebug)
+		{
+			DrawDebugSphere(GetWorld(), SpawnLocation, 25.f, 12, FColor::Yellow, false, 5.f);
+		}
+
+		/* 材料类拾取物要把「哪件物品、几个」写进去；药水蓝图不是 AMy_LootPickup，跳过即可 */
+		if (AMy_LootPickup* LootPickup = Cast<AMy_LootPickup>(PickupActor))
+		{
+			LootPickup->InitPickup(Drop.ItemRow, Drop.Count);
+		}
+	}
 }
 
 void AEnemy_Characte::SetCombatTarget_Implementation(AActor* InCombatTarget)

@@ -11,6 +11,21 @@
 DECLARE_MULTICAST_DELEGATE_OneParam(FMy_PlayerStateChangedSignature, int32 /*StateValue*/)
 
 class UMy_LevelUpInfo;
+
+/* 背包里的一格：物品 ID + 数量。
+ * UHT 不支持复制 TMap（Replicated maps are not supported），所以用 TArray<FMy_InventoryEntry> 复制 */
+USTRUCT(BlueprintType)
+struct FMy_InventoryEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "My_Loot")
+	FName ItemId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "My_Loot")
+	int32 Count = 0;
+};
+
 /**
  *
  */
@@ -53,6 +68,18 @@ public:
 	void AddToLevel(int32 number);
 	void AddAttributePoint(int32 number);
 	void AddSpellPoint(int32 number);
+
+	/* 背包：ItemId（= 物品表行名）-> 数量。只在服务器改，靠属性复制同步到客户端 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "My_Loot")
+	TArray<FMy_InventoryEntry> Inventory;
+
+	/* 服务器：捡到东西时调用（客户端调用会被忽略） */
+	UFUNCTION(BlueprintCallable, Category = "My_Loot")
+	void AddItem(FName ItemId, int32 Count);
+
+	/* 查询背包里某件物品有几个（没有返回 0） */
+	UFUNCTION(BlueprintPure, Category = "My_Loot")
+	int32 GetItemCount(FName ItemId) const;
 
 	/* 服务器告诉对应客户端「你升级了」。
 	 * 委托是本地的、跨不了机器，远程客户端只能靠 RPC 收到通知 */

@@ -21432,3 +21432,119 @@ if (Actor->Implements<UMy_CombatInterface>() && IMy_CombatInterface::Execute_IsD
 > **重生只换 Pawn，不换 PlayerState 上的 ASC —— 所以守卫放 PlayerState，
 > 需要重套的只有 SourceObject 指着旧 Pawn 的 Secondary GE；
 > 尸体在计时器到点前一直活着，选目标就必须自己过滤 IsDead。**
+
+# 第 117 章 掉落系统落地：建表、Row Editor 空白坑、掉落物看不见
+
+## 117.1 这一章做了什么
+
+掉落系统 C++（掉落表 / 物品表 / RollLoot / SpawnLoot / AMy_LootPickup / PlayerState.Inventory /
+ClientShowLootToast）上一轮已经写完，这一章是**把它在 UE 里跑起来**：建两张 DataTable、
+建拾取物蓝图、配 Controller 提示，最后实机打死哥布林验证「掉落 → 看见 → 拾取 → 入包 → Toast」。
+
+## 117.2 两张表怎么建
+
+| 资产 | 行结构 | 放哪 | 内容 |
+|---|---|---|---|
+| `My_DT_Items` | `FMy_ItemRow` | `MyBlueprints/AbilitySystem/Data/` | 5 行：HealthPotion / ManaPotion / GoblinTooth / MagicCrystal / ShadowShard |
+| `My_DT_LootTable` | `FMy_LootTableRow` | 同上 | 1 行 `Goblin_Melee`：EnemyClass = `BP_Goblin`，2 个池 |
+
+- 物品表：药水行 `PickupClass` = 现有药水蓝图（`My_BP_HealthPotion` / `My_BP_ManaPotion`），
+  材料行 `PickupClass` = `My_BP_LootPickup`（父类 `AMy_LootPickup`），`WorldMesh` 选地上模型。
+- 掉落表：Pool0 必掉 1~1（GoblinTooth 数量 1~3，权重 1）；Pool1 MinRolls=1 MaxRolls=1
+  （MagicCrystal 权重 20 等级 1+、ShadowShard 权重 5 等级 10+、Empty 权重 75）。
+- GameMode `MY_BP_AuraGameMode` 的 `My_Loot` 分类只填两个表引用 `LootTable` / `ItemTable`。
+- 注意同名敌人蓝图有好几个（`Character/` 和 `Character/Goblin/` 下各有一个 `BP_Goblin`），
+  `EnemyClass` 要选**关卡里实际生成的那一个**，否则查不到行 → 不掉落。
+
+**不想手填 → DataTable 支持 JSON 导入**（`FDataTableImporterJSON`）：
+
+- 支持嵌套 struct / array；类、对象、软引用都写**资产路径字符串**，如
+  `/Game/MyBlueprints/Actor/Loot/My_BP_LootPickup.My_BP_LootPickup_C`；
+- `FDataTableRowHandle` 写 `{"DataTable": "...", "RowName": "..."}`，空值写 `"None"`；
+- 枚举写枚举名（`"Common"` / `"Rare"`）；导入前会先 `EmptyTable()`，所以可以覆盖重导；
+- JSON 放在 `Saved/DataTableImport/`（`Saved/` 在 .gitignore，不进仓库）。
+
+## 117.3 DataTable Row Editor 空白：Category 里的竖杠
+
+现象：自己建的 `My_DT_Items` 选中一行后，底部 Row Editor **一个字段都不显示**；
+但引擎自带的表（如 `My_DT_PrimaryAttribute`，行结构 `FGameplayTagTableRow`）正常。
+
+根因（查 UE5.2 PropertyEditor 源码）：
+
+- DataTable 的 Row Editor 用的是 `SStructureDetailsView`（`bCreateCategoryNodes = false`）；
+- `GenerateDetailLayout()` 会把**名字里带 `|` 的分类全部移进 `SubCategoryMap` 并从根列表移除**，
+  只有挂在父分类节点下才会被画出来；
+- 我们的 `FMy_ItemRow` 等结构里所有字段的 Category 都是 `My_Loot|Item` 这种两级写法，
+  **没有任何一个纯根分类** → 根列表为空 → 整个面板空白。
+
+修复：`My_LootTable.h` 里全部 Category 去掉竖杠，平铺成 `My_Loot Item` / `My_Loot Entry` /
+`My_Loot Pool` / `My_Loot Table` / `My_Loot Drop`（共 20 处）。
+
+> 普通 Actor 的 Details 面板**不受这个坑影响**（`|` 在 Actor 详情里是正常的分组语法），
+> 只有 DataTable 行结构这种「结构体详情」视图会中招。
+
+## 117.4 掉落物外观数据驱动：WorldMesh + WorldScale
+
+需求：物品以后有几百种，不能每加一种就建一个蓝图。所以外观完全由物品表驱动：
+
+- `FMy_ItemRow` 新增 `TSoftObjectPtr<UStaticMesh> WorldMesh` + `float WorldScale = 1.f`；
+- `AMy_LootPickup` 新增两个**复制属性** `WorldMeshAsset`（`TObjectPtr<UStaticMesh>`，
+  `ReplicatedUsing = OnRep_WorldMeshAsset`）与 `WorldScale`（`OnRep_WorldScale`）；
+- 服务器 `InitPickup()` 里 `WorldMesh.LoadSynchronous()` 读表 → `ApplyPickupVisual()`
+  （`SetStaticMesh` + `SetRelativeScale3D`）；客户端收到复制后由 OnRep 再调一次同样的函数；
+- `My_BP_LootPickup` 蓝图不用写 `Switch on ItemId`，`PickupMesh` 只留个兜底网格就行。
+
+**为什么网格和缩放要复制**：客户端没有 GameMode（`GetGameMode` 在客户端返回 null），
+拿不到物品表；所以服务器查完表后必须把结果复制过去。
+
+**为什么 Count 不需要 OnRep**：值变了客户端不需要立刻做任何动作（没有「数量变化要换表现」的需求）；
+ItemId / 网格 / 缩放变化后要改显示，所以才有 OnRep。
+
+## 117.5 掉落物「SpawnActor 执行了但看不见」
+
+断点确认走到了 `SpawnActor`，但地上什么都没有。排查顺序：**先分清是「位置问题」还是「外观问题」**。
+
+- 在 `SpawnLoot()` 里加调试球 `DrawDebugSphere(GetWorld(), SpawnLocation, 25.f, 12, FColor::Yellow, false, 5.f)`，
+  球在 → 位置对了，是外观问题；球都不在 → 是生成逻辑/配置问题（`PickupClass` 为 None 会直接 `continue`）。
+
+排查出来的两个真原因：
+
+1. **生成位置太低 / 被尸体挡住**：原来固定 `Z = +40`，尸体还躺在那；改成可调高度 + 半径。
+2. **近战击杀，掉落物生成在玩家脚边 60cm 拾取球内 → 当帧被吸走**：
+   给 `AMy_LootPickup` 加 `PickupDelay = 0.5f`，`InitPickup` 里记
+   `PickupEnableTime = GetTimeSeconds() + PickupDelay`，`OnPickupSphereOverlap` 开头时间没到直接 return。
+
+另外两个容易踩的小坑：
+
+- `WorldScale` 如果是 0，代码 `FMath::Max(0.01f, Row->WorldScale)` 会钳成 **0.01** → 小到看不见；
+- `WorldMesh` 留空且蓝图 `PickupMesh` 也没默认网格 → 生成出来是个空的 Sphere。
+
+**生成位置参数放哪：从 GameMode 挪进掉落表行**
+
+- 一开始放在 `AMyGameModeBase` 的 `My_Loot` 分类（`LootSpawnRadius` / `LootSpawnHeight` / `bDebugDrawLootSpawn`），
+  调起来方便，但 GameMode 已经背着存档、地图、CharacterClassInfo 一堆全局配置，再塞单只怪的掉落散布很别扭；
+- 最终挪进 `FMy_LootTableRow`：`SpawnRadius = 180`、`SpawnHeight = 40`、`bDebugDrawSpawn = false`；
+  每只怪自己的掉落配置（池子、等级、散布）全在掉落表一行里，加新怪只改表；
+- 好处：GameMode 只剩 `LootTable` / `ItemTable` 两个表引用；结构体加字段后老数据行加载时自动取默认值，不用重导。
+
+## 117.6 Controller 里处理 UI 正常吗
+
+正常，而且这就是标准做法。关键是**分工**：
+
+- **C++ 层只负责「通知某个客户端」**：`UFUNCTION(Client, Reliable) ClientShowLootToast(...)`
+  → 蓝图事件 `OnLootToast`；
+- **真正创建 Widget、播动画的是 Controller 蓝图（或 WBP 自己）**：Create Widget → Add to Viewport → 延时移除。
+
+为什么用 `Client` RPC 而不是 `Multicast`：Toast 只给**捡到东西的那个玩家**看，广播给所有人就串了。
+`Client` RPC 只发给 PlayerController 的拥有者客户端（和死亡 UI `ClientShowDeathUI` 同一套路）。
+
+工业上（Lyra）会更进一步拆一层 **WidgetController**：HUD / PlayerController 上挂 WidgetController，
+由它监听 ASC、AttributeSet、Inventory 的委托，再转成事件推给 Widget。
+好处是 Widget 不直接碰数据源、换 UI 不用动 C++。等做背包 UI 时正好用得上这一层；
+现在一个 Toast 用 Client RPC → 蓝图事件完全够。
+
+## 117.7 一句话总结
+
+> **DataTable 行结构的 Category 别写竖杠（结构体详情视图会把带 `|` 的分类全藏起来）；
+> 掉落物看不见先画调试球分清位置还是外观 —— 脚边 0.5 秒内会被吸走、WorldScale 为 0 会被钳成 0.01；
+> 掉落配置属于掉落表行，不属于 GameMode；UI 走 Client RPC + 蓝图事件，Controller 里做 UI 是正常的。**

@@ -12,6 +12,7 @@ class UMy_AbilityInfo;
 class UMy_CharacterClassInfo;
 class UWorld;
 class APawn;
+class UDataTable;
 /**
  * 主菜单和游戏内的 GameMode
  * 存档的读写都放在这里：VM 只管内存状态，真正碰磁盘的是这一层
@@ -27,7 +28,15 @@ public:
 
 	UPROPERTY(EditDefaultsOnly,Category="Ability Info Defaults")
 	TObjectPtr<UMy_AbilityInfo> AbilityInfo;
-	
+
+	/* 掉落系统配置：LootTable = 怪物掉落表（My_DT_LootTable），ItemTable = 物品表（My_DT_Items）。
+	 * 放 GameMode 统一引用，敌人蓝图不用逐个配；只在服务器查（客户端没有 GameMode） */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Loot")
+	TObjectPtr<UDataTable> LootTable;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Loot")
+	TObjectPtr<UDataTable> ItemTable;
+
 	UPROPERTY(EditDefaultsOnly)
 	TSubclassOf<UMy_LoadScreenSaveGame> LoadScreenSaveGameClass;
 

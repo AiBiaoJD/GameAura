@@ -72,6 +72,9 @@ protected:
 	virtual void My_InitAbilityActorInfo() override;
 	virtual void InitializeDefaultAttribute() const;
 
+	/* 服务器：死亡时按掉落表 roll 并生成掉落物（表里没配这只怪就什么都不做） */
+	void SpawnLoot();
+
 
 	//只关心检查敌人Level在服务器上,不需要Replied
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Class", meta = (ToolTip = "【仅敌人】敌人等级。技能等级和属性曲线都按它缩放。"))

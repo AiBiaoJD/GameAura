@@ -37,6 +37,10 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientShowDeathUI(float Duration);
 
+	/* 拾取提示：Client RPC 只发给捡到东西的那个客户端 */
+	UFUNCTION(Client, Reliable)
+	void ClientShowLootToast(const FString& ItemName, int32 Count);
+
 	UFUNCTION(BlueprintCallable)
 	void ShowMagicCircle(UMaterialInterface* DecalMaterial = nullptr);
 	UFUNCTION(BlueprintCallable)
@@ -49,6 +53,10 @@ protected:
 	/* 蓝图实现：创建并显示死亡提示（MY_BP_AuraController 里接） */
 	UFUNCTION(BlueprintImplementableEvent)
 	void OnDeathUI(float Duration);
+
+	/* 蓝图实现：显示拾取提示，如「获得 哥布林牙 x2」（MY_BP_AuraController 里接 Toast） */
+	UFUNCTION(BlueprintImplementableEvent)
+	void OnLootToast(const FString& ItemName, int32 Count);
 
 private:
 	UPROPERTY(EditAnywhere, Category = "My_Input")
