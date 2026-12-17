@@ -12,7 +12,19 @@
 class UMy_PassiveNiagaraComponent;
 class UNiagaraSystem;
 
-
+/*
+ * 角色基类（玩家 Aura 和敌人共用；ASC 玩家挂 PlayerState，敌人挂自己身上）
+ *
+ * 这个类按下面的分块看：
+ *   1. GAS 访问（GetAbilitySystemComponent / GetAttributeSet）
+ *   2. 状态复制（Stun / Burn / 正在生效的被动特效 Tag）
+ *   3. 伤害与死亡（TakeDamage / MulticastHandleDeath）
+ *   4. Combat 接口实现（近战 / 死亡 / 武器 / 委托访问）
+ *   5. 事件委托（ASC 注册 / 死亡 / 受伤）
+ *   6. 属性刷新（RefreshSecondaryAttributes）
+ *   7. 可配置数据（连击蒙太奇 / 武器插槽 / GAS 初始化 GE / 溶解材质 / 特效音效 / 职业 / 初始技能）
+ *   8. 组件（武器 / Debuff / 被动 Niagara）
+ */
 UCLASS(ABSTRACT)
 class AURA_API AMyCharacter_Base : public ACharacter, public IAbilitySystemInterface, public
                                    IMy_CombatInterface
@@ -22,15 +34,13 @@ class AURA_API AMyCharacter_Base : public ACharacter, public IAbilitySystemInter
 public:
 	AMyCharacter_Base();
 
+	/* ==================== 1. GAS 访问 ==================== */
+
 	//角色ASC通过这个函数从PlayerState获取
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	UAttributeSet* GetAttributeSet() const;
 
-	virtual UAnimMontage* GetHitReactMontage_Implementation() override;
-
-	UFUNCTION(NetMulticast, Reliable)
-	virtual void MulticastHandleDeath(const FVector& DeathImpulse);
-
+	/* ==================== 2. 状态复制（Stun / Burn / 被动特效 Tag） ==================== */
 
 	/*
 	 * Stun / Burn 状态：动态 GE 无法复制到客户端，
@@ -67,13 +77,20 @@ public:
 	 *  调用点：MulticastActivatePassiveEffect、被动组件 ActivateIfEquipped */
 	void SetPassiveTagActive(const FGameplayTag& PassiveTag, bool bActive);
 
+	/* ==================== 3. 伤害与死亡 ==================== */
 
-	/* 伤害 */
+	/* 死亡广播：播放死亡表现（溶解、音效、掉落）并通知所有客户端 */
+	UFUNCTION(NetMulticast, Reliable)
+	virtual void MulticastHandleDeath(const FVector& DeathImpulse);
+
 	// 引擎算完径向衰减后会调这里，我们在里面把结果广播出去
 	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,
 	                         AController* EventInstigator, AActor* DamageCauser) override;
 
+	/* ==================== 4. Combat 接口实现 ==================== */
+
 	/** Combat interface **/
+	virtual UAnimMontage* GetHitReactMontage_Implementation() override;
 	virtual FVector GetWeaponSockLocation_Implementation(const FGameplayTag& MontageTag) override;
 	virtual void Die(const FVector& DeathImpulse) override;
 	virtual bool IsDead_Implementation() const override;
@@ -89,9 +106,14 @@ public:
 	virtual FMy_OnDamageSignature& GetOnDamageSignature() override;
 	virtual USkeletalMeshComponent* GetWeapon_Implementation() override;
 	/** end Combat interface **/
+
+	/* ==================== 5. 事件委托 ==================== */
+
 	FMy_ASCRegisteredSignature OnASCRegistered;
 	FMy_DeathSignature OnDeath;
 	FMy_OnDamageSignature OnDamageDelegate;
+
+	/* ==================== 6. 属性刷新 ==================== */
 
 	/* 重新应用 Secondary GE，强制 MMC 重算 MaxHealth / MaxMana。
 	 * Infinite GE 里的 MMC 只在 ApplyGameplayEffectSpec 那一刻求值一次，
@@ -99,11 +121,85 @@ public:
 	 * bTopOff 为 true 时顺手把 Health / Mana 补满（升级用，加点不补）。 */
 	void RefreshSecondaryAttributes(bool bTopOff);
 
+	/* ==================== 7. 可配置数据 ==================== */
+
 	UPROPERTY(EditAnywhere, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】近战连击列表：Tag → 蒙太奇 + 插槽。玩家和敌人共用。"))
 	TArray<FMy_TaggedMontage> AttackMontage;
 
 protected:
 	virtual void BeginPlay() override;
+
+	/* ==================== 7. 可配置数据 ==================== */
+
+	bool bDead = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】基础移动速度。"))
+	float BaseWalkSpeed = 600.f;
+
+	/* ---- GAS 初始化 GE（主属性 / 次属性 / 血量蓝量拉满） ---- */
+
+	/*
+	 * GAS
+	 * Aura：实现下面在controler/playerstater中
+	 * 敌人：实现下面在构造函数中
+	 */
+	UPROPERTY()
+	TObjectPtr<UAbilitySystemComponent> AbilitySystemComponent;
+	UPROPERTY()
+	TObjectPtr<UAttributeSet> AttributeSet;
+
+	//Effect 初始化相关属性
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【通用】初始化主属性（力量/智力/韧性/活力）。Aura 用 My_GE_PrimaryAttribute_Aura；敌人走 CharacterClassInfo 里对应职业的 GE。"))
+	TSubclassOf<UGameplayEffect> DefaultPrimaryAttributeEffectClass;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【通用】初始化次属性（护甲/暴击/抗性/MaxHealth/MaxMana）。"))
+	TSubclassOf<UGameplayEffect> DefaultSecondAttributeEffectClass;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【仅玩家】读档用的主属性 GE：四个 Modifier 的 Magnitude 类型必须是 SetByCaller，Data Tag 与 My_Attribute.Primary.* 一一对应。留空则读档时退回曲线表 GE。"))
+	TSubclassOf<UGameplayEffect> LoadPrimaryAttributeEffectClass;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【通用】把当前 Health/Mana 拉满到 Max。玩家和敌人可以共用同一个资产。"))
+	TSubclassOf<UGameplayEffect> InitVitalAttributeEffectClass;
+
+	void ApplyEffectToSelf(TSubclassOf<UGameplayEffect> GamePlayEffect, float Level) const;
+	virtual void My_InitAbilityActorInfo();
+	virtual void InitializeDefaultAttribute() const;
+
+	// Ability初始化相关
+	void AddCharacterAbilities();
+
+	/* ---- Dissolve Effect ---- */
+
+	void Dissolve();
+
+	UFUNCTION(BlueprintImplementableEvent)
+	void StartDissolveTimeline(UMaterialInstanceDynamic* MaterialInstanceDynamic);
+	UFUNCTION(BlueprintImplementableEvent)
+	void StartWeaponDissolveTimeline(UMaterialInstanceDynamic* MaterialInstanceDynamic);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Dissolve", meta = (ToolTip = "【通用】身体死亡溶解材质。"))
+	TObjectPtr<UMaterialInstance> DissolveMaterialInstance;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Dissolve", meta = (ToolTip = "【通用】武器死亡溶解材质。"))
+	TObjectPtr<UMaterialInstance> WeaponDissolveMaterialInstance;
+
+	/* ---- 特效 / 音效 ---- */
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】近战命中时播放的血花特效。"))
+	UNiagaraSystem* MeleeBloodEffect;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】死亡音效。"))
+	USoundBase* DeathSound;
+
+	/* ---- Minion / 职业 ---- */
+
+	/* Minions */
+	int32 MinionCount = 0;
+
+	/* Character Class*/
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Class", meta = (ToolTip = "【通用】角色职业。玩家影响 UI 图标；敌人在 CharacterClassInfo 里决定用哪套属性 GE。"))
+	EMy_CharacterClass CharacterClass = EMy_CharacterClass::Warrior;
+
+	/* ---- 组件：武器与插槽 ---- */
 
 	//创建武器
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】武器骨骼网格。玩家和敌人都用。"))
@@ -120,68 +216,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】尾巴插槽，施法动画用。"))
 	FName TailSockName;
 
-	bool bDead = false;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】基础移动速度。"))
-	float BaseWalkSpeed = 600.f;
-	/*
-	 * GAS
-	 * Aura：实现下面在controler/playerstater中
-	 * 敌人：实现下面在构造函数中
-	 */
-	UPROPERTY()
-	TObjectPtr<UAbilitySystemComponent> AbilitySystemComponent;
-	UPROPERTY()
-	TObjectPtr<UAttributeSet> AttributeSet;
-
-	//Effect 初始化相关属性
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【通用】初始化主属性（力量/智力/韧性/活力）。Aura 用 My_GE_PrimaryAttribute_Aura；敌人走 CharacterClassInfo 里对应职业的 GE。"))
-	TSubclassOf<UGameplayEffect> DefaultPrimaryAttributeEffectClass;
-
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【仅玩家】读档用的主属性 GE：四个 Modifier 的 Magnitude 类型必须是 SetByCaller，Data Tag 与 My_Attribute.Primary.* 一一对应。留空则读档时退回曲线表 GE。"))
-	TSubclassOf<UGameplayEffect> LoadPrimaryAttributeEffectClass;
-
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【通用】初始化次属性（护甲/暴击/抗性/MaxHealth/MaxMana）。"))
-	TSubclassOf<UGameplayEffect> DefaultSecondAttributeEffectClass;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Attribute", meta = (ToolTip = "【通用】把当前 Health/Mana 拉满到 Max。玩家和敌人可以共用同一个资产。"))
-	TSubclassOf<UGameplayEffect> InitVitalAttributeEffectClass;
-
-	void ApplyEffectToSelf(TSubclassOf<UGameplayEffect> GamePlayEffect, float Level) const;
-	virtual void My_InitAbilityActorInfo();
-	virtual void InitializeDefaultAttribute() const;
-
-	// Ability初始化相关
-	void AddCharacterAbilities();
-
-	/* Dissolve Effect*/
-
-	void Dissolve();
-
-	UFUNCTION(BlueprintImplementableEvent)
-	void StartDissolveTimeline(UMaterialInstanceDynamic* MaterialInstanceDynamic);
-	UFUNCTION(BlueprintImplementableEvent)
-	void StartWeaponDissolveTimeline(UMaterialInstanceDynamic* MaterialInstanceDynamic);
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Dissolve", meta = (ToolTip = "【通用】身体死亡溶解材质。"))
-	TObjectPtr<UMaterialInstance> DissolveMaterialInstance;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Dissolve", meta = (ToolTip = "【通用】武器死亡溶解材质。"))
-	TObjectPtr<UMaterialInstance> WeaponDissolveMaterialInstance;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】近战命中时播放的血花特效。"))
-	UNiagaraSystem* MeleeBloodEffect;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】死亡音效。"))
-	USoundBase* DeathSound;
-
-	/* Minions */
-	int32 MinionCount = 0;
-
-	/* Character Class*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Class", meta = (ToolTip = "【通用】角色职业。玩家影响 UI 图标；敌人在 CharacterClassInfo 里决定用哪套属性 GE。"))
-	EMy_CharacterClass CharacterClass = EMy_CharacterClass::Warrior;
+	/* ---- 组件：Debuff 特效 ---- */
 
 	/* Debuff*/
 	UPROPERTY(VisibleAnywhere)
@@ -189,6 +224,8 @@ protected:
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UMy_DebuffNiagaraComponent> StunDebuffComponent;
+
+	/* ---- 组件：被动 Niagara ---- */
 
 	/* Passive Niagara*/
 	UPROPERTY(visibleAnywhere)
@@ -200,7 +237,8 @@ protected:
 	UPROPERTY(visibleAnywhere)
 	TObjectPtr<USceneComponent> EffectAttachComponent;
 
-protected:
+	/* ---- 仅玩家 Aura 的初始技能 ---- */
+
 	/* 这些变量刚好没被Enemy使用,只是给Aura的
 	 * Enemy的设置在UMy_CharacterClassInfo这里DataAsset
 	 * protected：AAura_Character 读档时要读这两批，判断哪些常驻能力需要重新给

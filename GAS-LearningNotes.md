@@ -20824,7 +20824,7 @@ void AMy_CheckPoint::OnSphereOverlap(...)
 
 > **联机存档的本质是「谁有权写」。**
 > 世界状态谁碰都算，因为它不涉及玩家身份；玩家进度只有主机能写，因为它会覆盖别人。
-> 这两条线一旦共用一个开关，单机看不出问题，联机一定翻车。
+> 这两条线一旦共用一个开关，单机看不出问题，联机一定翻车。
 
 ---
 
@@ -20989,7 +20989,7 @@ On Component Begin Overlap
 > **表现层的问题，一半出在「谁该拥有它」，一半出在「谁该触发它」。**
 > 提示 UI 该归 HUD（跨地图存在、每个玩家一份），不该归地图；
 > 触发该看重叠事件（每个端本地、知道是谁），不该看服务器上的广播事件。
-> 想清楚这两件事，剩下的只是连线。
+> 想清楚这两件事，剩下的只是连线。
 
 ---
 
@@ -21548,3 +21548,138 @@ ItemId / 网格 / 缩放变化后要改显示，所以才有 OnRep。
 > **DataTable 行结构的 Category 别写竖杠（结构体详情视图会把带 `|` 的分类全藏起来）；
 > 掉落物看不见先画调试球分清位置还是外观 —— 脚边 0.5 秒内会被吸走、WorldScale 为 0 会被钳成 0.01；
 > 掉落配置属于掉落表行，不属于 GameMode；UI 走 Client RPC + 蓝图事件，Controller 里做 UI 是正常的。**
+
+# 第 118 章 原神式掉落反馈（光柱 + 附近拾取列表）与联机时序坑
+
+## 118.1 这一章做了什么
+
+上一章掉落物已经能掉、能捡、能入包。这一章做**视觉反馈**（仿原神）：
+- 地上掉落物按稀有度发光柱（白/绿/蓝/紫/金，越高越稀有的越高）；
+- 玩家靠近时屏幕右侧出现胶囊列表（图标 + 数量角标 + 稀有度色名字，按距离排序，第一行高亮），
+  自动拾取，捡走一行就消失；
+- 顺手把旧的 Toast 方案删掉、把 `ItemTable` 挪到 `GameState`、给几个大头文件加了分块注释；
+- 实机联机时踩到**两个时序 bug**（服务器列表多一行 `None`、客户端 Common 物品没光柱），
+  这是本章的重点。
+
+## 118.2 ItemTable 挪到 GameState（不再复制）
+
+- 之前：GameMode 存 `ItemTable`，`BeginPlay` 里拷给 GameState；但 GameMode 只在服务器存在，
+  客户端要查表只能靠复制。
+- 改成：`AMy_GameState`（`My_GameState.h`，纯头文件）持 `ItemTable`，`EditDefaultsOnly` +
+  `BlueprintReadOnly`；**GameState 两端都有**，蓝图 `BP_MyGameState` 的类默认值里选表，
+  所有端加载同一份类默认值，不需要 `Replicated` / `GetLifetimeReplicatedProps`。
+- `MY_BP_AuraGameMode` 的 `Game State Class` 选 `BP_MyGameState`；`GetItemTable` 统一从
+  `World->GetGameState<AMy_GameState>()` 取。
+
+## 118.3 稀有度光柱：BeamMesh + MID
+
+- `AMy_LootPickup` 加 `BeamMesh`（引擎自带 `Cylinder`，NoCollision）+ `BeamMID`（`UPROPERTY(Transient)` 防 GC）。
+- 材质 `M_LootBeam`：Unlit + Additive，Vector Parameter `Color` → Multiply → Emissive。
+- `ApplyRarityVisual()`：`CreateDynamicMaterialInstance(0)`（等价 Create MID + SetMaterial(0, MID)，
+  返回的 MID 已挂在网格上）→ `SetVectorParameterValue("Color", GetItemRarityColor(Rarity))`；
+  高度按稀有度 1.2 / 1.4 / 1.6 / 1.8 / 2.0，`SetRelativeLocation(0, 0, 高度*50)` 让底边贴地。
+- `Rarity` 是复制属性（`ReplicatedUsing = OnRep_Rarity`），客户端收到后同样调 `ApplyRarityVisual()`。
+
+## 118.4 附近拾取列表：事件驱动，全程无 RPC
+
+- 每个拾取物自带 `NearbySphere`（半径 500，只 Overlap Pawn）：玩家进入/离开 → 只登记**本地 Controller**
+  （`IsLocalController()` 过滤）→ `AddNearbyLoot` / `RemoveNearbyLoot`。
+- 本地 Controller 的 `RefreshNearbyLoot()`：清失效弱引用 → 遍历 `NearbyLootActors`（`TWeakObjectPtr`）
+  → 查物品表填 `FMy_NearbyLootEntry`（ItemId / DisplayName / Count / RarityColor / Icon / Distance）
+  → 按距离排序 → `OnNearbyLootChanged(Entries)`（`BlueprintImplementableEvent`）→ 蓝图重建列表。
+- 真正的拾取还是 `PickupSphere`（60）：服务器 `AddItem` → `Destroy()` → 客户端 `EndPlay` 时
+  `RemoveNearbyLoot`。
+- 删除重复的旧方案：`ClientShowLootToast` / `OnLootToast`（Client RPC 推 Toast），只保留附近列表。
+  `OnPickupDataChanged` 留作扩展钩子（注释写明目前无蓝图实现）。
+
+## 118.5 UMG 落地要点（My_WBP_LootRow / My_WBP_LootList）
+
+- 行：`SizeBox 44` → `Border`（胶囊 Radius 22，黑 A=0.55，Content Padding 8/0）→ `Overlay`
+  （Icon 36×36 + 右下角 CountBadge + 右侧 NameText Fill 1.0）。
+- 列表：`ListSize 340×230`，锚点 0.78, 0.5；`ScrollBox` + `RowContainer`（VerticalBox）。
+  `SetEntries`：ClearChildren → ForEachLoop（Create Row → `SetEntry(Entry, Index == 0)` → AddChild）
+  → **Completed** → Branch(Length > 0) → Visible / Collapsed。
+- Controller 蓝图 `MY_BP_AuraController`：BeginPlay 里先 `Branch(Is Local Controller)`，
+  仅 True 才 Create Widget → Add to Viewport（ZOrder 10）→ `SET LootList`；
+  `OnNearbyLootChanged → LootList.SetEntries`。
+  > 不判断的话远程客户端 Controller 也会执行 → 报 `Only Local Player Controllers can be assigned to widgets`。
+- 踩过的 UMG 坑：
+  - `Set Color and Opacity` 要 `Slate Color`，中间得包一层 `Make Slate Color`；
+  - Border 的 Slot Padding 是**外边距**，Content Padding 才是内边距；
+  - Overlay 没有 Width Override，图标尺寸用 Image 的 Brush Image Size 定；
+  - 高亮行底色别用实色（A≈0.9 的暖黄整行发白），**只把 alpha 压到 0.12~0.16**；
+    高亮行名字再 `Multiply (1.2,1.2,1.2,1)` 提亮一档；
+  - `Collapsed` 不占位；ZOrder 越大越靠前。
+
+## 118.6 两个联机时序 bug（重点）
+
+### bug 1：服务器列表多出一行 `None`
+
+服务器 `SpawnLoot` 的顺序是「先 `SpawnActor`，后 `InitPickup`」：
+
+1. `SpawnActor(My_BP_LootPickup)` —— 组件注册时**立刻**做 Overlap 检测；
+2. 返回后才 `InitPickup` 写 `ItemId / Count / WorldMesh / Rarity`。
+
+主机玩家本来就站在 `NearbySphere(500)` 内时：第 1 步里 `OnNearbyBeginOverlap` 已经触发 →
+登记进主机 Controller → `RefreshNearbyLoot` 按当时的 `Pickup` 生成 Entry，此时 `ItemId = None`、
+`Count = 1` → 写出 `None(1)`。第 2 步 `InitPickup` 写了真数据，但**服务器设值不触发 OnRep**，
+也没人再刷列表 → 这条 None 停住。每次击杀只有**最后生成的那一个**停在 None（前面几个会被后续
+掉落物的 Overlap 刷新覆盖）→ 走远再走近（重新 Overlap）就恢复正确。
+
+客户端没这个问题：不调 `InitPickup`，Actor 生成时初始属性包就带着 `ItemId`，`OnRep_ItemId` 还会补刷。
+
+**修复**：
+- `RefreshNearbyLoot` 跳过 `GetItemId().IsNone()` 的拾取物（兜底：数据没到先不显示）；
+- `InitPickup` 末尾：`NearbyController` 有效就 `RefreshNearbyLoot()`（服务器只能手动刷）。
+
+### bug 2：客户端 Common 物品没有光柱（“小黄点”）
+
+- 客户端外观全靠 OnRep：模型走 `OnRep_WorldMeshAsset`（默认 null，真实物品必复制 → 正常）；
+  光柱走 `OnRep_Rarity`。
+- 但 `Rarity` 的默认值就是 `Common`，Common 物品的值**等于 CDO 默认值** →
+  **UE 不会把它放进初始复制块** → `OnRep_Rarity` 根本不触发 → `ApplyRarityVisual()` 客户端从没跑过
+  → `BeamMID` 为 null，光柱停在蓝图默认状态（看不见）→ 哥布林牙只剩 `SM_SlingshotRock` 小石头。
+- 非 Common（绿/蓝/紫/金）`Rarity != 默认` → 正常，所以“每次两边差的光柱数量都不一样”。
+
+**修复**：`OnRep_ItemId` 里统一调 `ApplyPickupVisual(); ApplyRarityVisual();`。
+`ItemId` 默认是 `None`，真实物品必复制必触发；初始复制时**先写完全部属性值，再依次调 OnRep**，
+所以 OnRep_ItemId 里读到的 `Rarity / WorldMeshAsset / WorldScale` 已是新值；非 Common 之后
+`OnRep_Rarity` 再刷一次，幂等。
+
+### 客户端也要补刷
+
+客户端 Actor 是复制生成的：本地 `SpawnActor` 时组件注册先触发 Overlap（`ItemId` 还是 None），
+初始属性包之后才应用 → 和服务器对称。所以 `OnRep_ItemId` 里那次 `RefreshNearbyLoot()` 不能删：
+客户端玩家本来站在范围内、掉落物直接复制到他身边时，就靠它补出正确行。
+
+### 记住这几条复制规则
+
+| 规则 | 含义 |
+|---|---|
+| 值 == CDO 默认值的属性不进初始复制块 | 所以 Common 的 Rarity 不触发 OnRep |
+| 服务器设值不触发 OnRep | 只有客户端复制到达才调；服务器改完要手动刷新 |
+| 初始复制：先写全部属性，再依次调 OnRep | OnRep 里读其它成员变量已是新值 |
+| 两端各一份 Controller / UI | 服务器刷不到客户端，客户端刷不到服务器，各刷各的 |
+
+其它三个 OnRep（WorldMeshAsset / WorldScale / Rarity）保留是为了**生成后属性再变化**时也能同步
+（例如以后掉落物升级/换外观）；只做当前玩法的话，只留 `OnRep_ItemId` 一个也够。
+
+## 118.7 测试用掉落表：五档齐全
+
+- `My_DT_Items` 扩到 7 行：Common（生命药水/法力药水/哥布林牙）、Uncommon 翡翠碎片、
+  Rare 魔法水晶、Epic 暗影碎片、Legendary 星辰核心；全部补上 `Icon`。
+- `My_DT_LootTable` 的 `Goblin_Melee` 改成 3 个池：必掉白（1~5）、随机档位池（抽 2~4 次，
+  五档 + Empty，全部 `MinLevel = 1`，原来 ShadowShard 配了 10 级导致 1 级怪抽不到）、
+  药水池（0~1 次）。
+
+## 118.8 代码可读性：头文件分块注释
+
+- 只改 `.h`，不动 `.cpp`：`My_Aura_Controller.h`（7 块：输入 / Ability 转发 / 鼠标高亮 / 点击移动 /
+  技能指示器 / 网络通知 / 附近拾取列表）、`MyGameModeBase.h`（4 块）、`My_AuraPlayerState.h`（3 块）、
+  `MyCharacter_Base.h`（8 块）、`My_AuraAbilitySystemComponent.h`（9 块）、`My_LootPickup.h`（7 块）。
+
+## 118.9 一句话总结
+
+> **「生成」和「初始化」不是同一时刻：SpawnActor 里 Overlap 就可能触发，此时数据还是空的
+> —— 兜底过滤空数据 + 数据写完/复制到达时各补刷一次；
+> 「值等于默认值的属性不会复制」—— 外观初始化挂在必触发的 OnRep（ItemId）上，别只靠 Rarity 的 OnRep。**

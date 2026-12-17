@@ -16,6 +16,11 @@
 #include "My_Interraction/My_Enemy_Interface.h"
 #include "My_Interraction/My_HighlightInterface.h"
 #include "My_UI/Widget/My_DamageTextComponent.h"
+#include "My_EffectActor/My_LootPickup.h"
+#include "My_AbilitySystem/Data/My_LootTable.h"
+#include "My_AbilitySystem/My_AuraAbilitySystemLibrary.h"
+#include "Engine/DataTable.h"
+#include "Engine/Texture2D.h"
 
 AMy_Aura_Controller::AMy_Aura_Controller()
 {
@@ -100,10 +105,75 @@ void AMy_Aura_Controller::ClientShowDeathUI_Implementation(float Duration)
 	OnDeathUI(Duration);
 }
 
-void AMy_Aura_Controller::ClientShowLootToast_Implementation(const FString& ItemName, int32 Count)
+void AMy_Aura_Controller::AddNearbyLoot(AMy_LootPickup* Pickup)
 {
-	/* 和死亡 UI 同一层：C++ 只负责把「谁捡了什么」送到拥有者客户端，具体 Widget 在蓝图里接 */
-	OnLootToast(ItemName, Count);
+	if (Pickup == nullptr) return;
+
+	NearbyLootActors.AddUnique(Pickup);
+	RefreshNearbyLoot();
+}
+
+void AMy_Aura_Controller::RemoveNearbyLoot(AMy_LootPickup* Pickup)
+{
+	if (Pickup == nullptr) return;
+
+	if (NearbyLootActors.Remove(Pickup) > 0)
+	{
+		RefreshNearbyLoot();
+	}
+}
+
+void AMy_Aura_Controller::RefreshNearbyLoot()
+{
+	/* 只有本地玩家的 Controller 需要这份列表（入口的 Overlap 已经过滤过，这里再兜一层） */
+	if (!IsLocalController()) return;
+
+	/* 已经销毁 / 被捡走的先清掉 */
+	NearbyLootActors.RemoveAll([](const TWeakObjectPtr<AMy_LootPickup>& Weak)
+	{
+		return !Weak.IsValid();
+	});
+
+	const APawn* MyPawn = GetPawn();
+	UDataTable* ItemTable = UMy_AuraAbilitySystemLibrary::GetItemTable(this);
+
+	TArray<FMy_NearbyLootEntry> Entries;
+	Entries.Reserve(NearbyLootActors.Num());
+
+	for (const TWeakObjectPtr<AMy_LootPickup>& Weak : NearbyLootActors)
+	{
+		const AMy_LootPickup* Pickup = Weak.Get();
+		if (Pickup == nullptr) continue;
+
+		/* ItemId 还没复制到客户端的拾取物先不显示（OnRep_ItemId 到达后会再刷一次） */
+		if (Pickup->GetItemId().IsNone()) continue;
+
+		FMy_NearbyLootEntry& Entry = Entries.AddDefaulted_GetRef();
+		Entry.ItemId = Pickup->GetItemId();
+		Entry.Count = Pickup->GetCount();
+		Entry.Distance = MyPawn ? FVector::Dist(MyPawn->GetActorLocation(), Pickup->GetActorLocation()) : 0.f;
+
+		/* 物品表挂在 GameState 上（客户端也能读到）；查不到行时下面兜底显示 ItemId */
+		const FMy_ItemRow* Row = ItemTable ? ItemTable->FindRow<FMy_ItemRow>(Entry.ItemId, TEXT("AMy_Aura_Controller::RefreshNearbyLoot")) : nullptr;
+		if (Row != nullptr)
+		{
+			Entry.DisplayName = Row->DisplayName;
+			Entry.RarityColor = GetItemRarityColor(Row->Rarity);
+			Entry.Icon = Row->Icon.LoadSynchronous();
+		}
+		if (Entry.DisplayName.IsEmpty())
+		{
+			Entry.DisplayName = FText::FromName(Entry.ItemId);
+		}
+	}
+
+	/* 离得近的排前面 */
+	Entries.Sort([](const FMy_NearbyLootEntry& A, const FMy_NearbyLootEntry& B)
+	{
+		return A.Distance < B.Distance;
+	});
+
+	OnNearbyLootChanged(Entries);
 }
 
 

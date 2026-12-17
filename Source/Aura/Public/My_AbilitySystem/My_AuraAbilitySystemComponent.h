@@ -35,8 +35,19 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FMy_DeactivatePassiveAbilitySignature, const
 /** 被动光环亮 / 灭，由 MulticastActivatePassiveEffect 触发，订阅者是 PassiveNiagaraComponent */
 DECLARE_MULTICAST_DELEGATE_TwoParams(Fmy_ActivatePassiveAbilitySignature, const FGameplayTag& /*AbilityTags*/, bool /*bActivate*/);
 
-/**
+/*
+ * 玩家技能系统组件（ASC）：挂在 PlayerState 上，负责技能发放 / 输入转发 / 存档 / 槽位装配 / 属性点
  *
+ * 这个类按下面的分块看：
+ *   1. 委托类型（文件顶部 DECLARE_*）与委托成员
+ *   2. 技能发放（开局主动 / 被动 + 就绪标记 bStartupAbilityGiven）
+ *   3. 存档读写（SaveAbilitiesTo / AddCharacterAbilitiesFromSaveData）
+ *   4. 输入转发（AbilityInputTagPressed / Held / Released）
+ *   5. 技能查询（ForEachAbility / Tag 工具函数）
+ *   6. 槽位管理（查询 / ClearSlot / AssignSlotToAbility / ClearAbilitiesOfSlot）
+ *   7. 属性点与 SpellMenu（UpgradeAttribute / ServerSpendSpellPoints / UpdateAbilityStatuses）
+ *   8. 装备与被动特效（ServerEquipAbility / ClientEquipAbility / MulticastActivatePassiveEffect）
+ *   9. 复制 / RPC 回调（OnRep_ActivateAbilities / ClientEffectApplied / ClientUpdateAbilityStatus）
  */
 UCLASS()
 class AURA_API UMy_AuraAbilitySystemComponent : public UAbilitySystemComponent
@@ -47,6 +58,8 @@ public:
 	UMy_AuraAbilitySystemComponent();
 
 	void AbilityActorInfoSet();
+
+	/* ==================== 1. 委托成员（进程内订阅） ==================== */
 
 	/** 捡到物品等 GE 施加后，把 AssetTags 送给 UI 显示提示条 */
 	FMy_EffectAssetTagsSignature EffectAssetTags;
@@ -67,6 +80,8 @@ public:
 	/** 被动光环亮 / 灭，由 MulticastActivatePassiveEffect 触发 */
 	Fmy_ActivatePassiveAbilitySignature OnActivatePassiveAbility;
 
+	/* ==================== 2. 技能发放 ==================== */
+
 	/** 【服务器】发放开局主动技能：状态直接标 Equipped，槽位来自 StartUpInputTag。
 	 *  注意：本函数不置 bStartupAbilityGiven、不广播 —— 由调用方在两个发放函数之后统一做 */
 	void AddCharacterAbilitiesFromASC(const TArray<TSubclassOf<UGameplayAbility>>& StartupAbility);
@@ -80,6 +95,8 @@ public:
 	 *  服务器：发放完主动 + 被动后置 true；客户端：OnRep_ActivateAbilities 首次进来时置 true */
 	bool bStartupAbilityGiven = false;
 
+	/* ==================== 3. 存档读写 ==================== */
+
 	/** 【存档·写】把当前技能压成 Tag 列表（AbilityTag / 槽位 / 状态 / 等级）。
 	 *  两道过滤：没有 My_Abilities.* Tag 的、AbilityInfo 查不到 Class 的，都不存 */
 	void SaveAbilitiesTo(TArray<FMy_SavedAbility>& OutSavedAbilities);
@@ -91,12 +108,15 @@ public:
 	 *  注意：不能和 AddCharacterAbilitiesFromASC 同时调（GAS 不去重，给两次翻倍） */
 	void AddCharacterAbilitiesFromSaveData(const TArray<FMy_SavedAbility>& SavedAbilities, const TArray<TSubclassOf<UGameplayAbility>>& AlwaysGivenPassives);
 
+	/* ==================== 4. 输入转发（PlayerController → ASC） ==================== */
+
 	// PlayerController激活能力
 	void AbilityInputTagPressed(const FGameplayTag InputTag);
 	void AbilityInputTagHeld(const FGameplayTag InputTag);
 	void AbilityInputTagReleased(const FGameplayTag InputTag);
 
-	/* Ability */
+	/* ==================== 5. 技能查询 ==================== */
+
 	// 一个委托激活所有能力的回调函数,传递Abilityinfo
 	void ForEachAbility(const FMy_ForEachAbilitySignature& Delegate);
 	static FGameplayTag GetAbilityTagFromAbilitySpec(const FGameplayAbilitySpec& AbilitySpec);
@@ -105,7 +125,7 @@ public:
 	FGameplayTag GetStatusTagFromAbilityTag(const FGameplayTag& AbilityTag);
 	FGameplayTag GetSlotFromAbilityTag(const FGameplayTag& AbilityTag);
 
-	/* ===== 槽位相关 =====
+	/* ==================== 6. 槽位管理 ====================
 	 * Slot（槽位）和 InputTag（输入标签）是【同一个 FGameplayTag】，只是两个语境的叫法：
 	 *   - InputTag：强调"按哪个键"（AbilityInputTagHeld 用）
 	 *   - Slot    ：强调"显示在哪个格子"（装备系统用）
@@ -132,6 +152,8 @@ public:
 	/** 把技能搬到指定槽位：清旧槽 tag → 加新槽 tag → 标脏复制。不碰状态 */
 	void AssignSlotToAbility(FGameplayAbilitySpec& AbilitySpec, const FGameplayTag& Slot);
 
+	/* ==================== 7. 属性点与 SpellMenu ==================== */
+
 	// AttributeMenu中按钮点击提示属性点
 	void UpgradeAttribute(const FGameplayTag& AttributeTag);
 	UFUNCTION(Server, Reliable)
@@ -147,6 +169,8 @@ public:
 	// SpellMenu中Spend按钮触发
 	UFUNCTION(Server, Reliable)
 	void ServerSpendSpellPoints(const FGameplayTag& AbilityTag);
+
+	/* ==================== 8. 装备与被动特效 ==================== */
 
 	/** 【Server RPC】装配入口：客户端点槽位时发来。
 	 *  流程：校验状态 → 腾空目标槽（旧被动：灭特效 + EndAbility + 降级通知 UI）
@@ -180,6 +204,8 @@ public:
 	bool GetDescriptionByAbilityTag(const FGameplayTag& AbilityTag, const FGameplayTag& StatusTag, int32 AbilityLevel, UMy_AbilityInfo* AbilityInfo, FString& OutDescription, FString& OutNextLevelDescription);
 
 protected:
+	/* ==================== 9. 复制 / RPC 回调 ==================== */
+
 	/** 客户端：技能列表复制到达。首次进来时置 bStartupAbilityGiven 并广播 OnAbilityGiven */
 	virtual void OnRep_ActivateAbilities() override;
 	/*

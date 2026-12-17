@@ -8,6 +8,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "My_Controler/My_AuraPlayerState.h"
 #include "Aura/Public/My_GameMode/MyGameModeBase.h"
+#include "My_GameMode/My_GameState.h"
 #include "My_Interraction/My_CombatInterface.h"
 #include "My_UI/HUD/My_AuraHUD.h"
 #include "Engine/Engine.h"          // GEngine / EGetWorldErrorMode
@@ -548,8 +549,12 @@ UDataTable* UMy_AuraAbilitySystemLibrary::GetLootTable(const UObject* WorldConte
 
 UDataTable* UMy_AuraAbilitySystemLibrary::GetItemTable(const UObject* WorldContextObject)
 {
-	const AMyGameModeBase* GameMode = Cast<AMyGameModeBase>(UGameplayStatics::GetGameMode(WorldContextObject));
-	return GameMode ? GameMode->ItemTable : nullptr;
+	/* 物品表挂在 GameState 上：服务器和客户端都有，查表统一走这里 */
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	if (World == nullptr) return nullptr;
+
+	const AMy_GameState* GameState = World->GetGameState<AMy_GameState>();
+	return GameState ? GameState->ItemTable : nullptr;
 }
 
 const FMy_LootTableRow* UMy_AuraAbilitySystemLibrary::FindLootRowForEnemy(const UObject* WorldContextObject, UClass* EnemyClass)

@@ -10,6 +10,7 @@
 #include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "My_GameMode/My_AuraGameInstance.h"
+#include "My_GameMode/My_GameState.h"
 #include "My_GameMode/My_LoadScreenSaveGame.h"
 #include "My_Controler/My_Aura_Controller.h"
 #include "My_Interraction/My_SaveInterface.h"
@@ -17,6 +18,12 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
+
+AMyGameModeBase::AMyGameModeBase()
+{
+	/* 默认用 My_GameState；MY_BP_AuraGameMode 的类默认值里把 Game State Class 改成 BP_MyGameState（它填了 ItemTable） */
+	GameStateClass = AMy_GameState::StaticClass();
+}
 
 void AMyGameModeBase::SaveSlotData(UMy_MVVM_LoadSlot* LoadSlot)
 {

@@ -24,6 +24,19 @@ enum class EMy_ItemRarity : uint8
 	Legendary   // 金
 };
 
+/* 稀有度对应的显示颜色（白/绿/蓝/紫/金）：光柱、拾取列表、名字染色共用 */
+inline FLinearColor GetItemRarityColor(EMy_ItemRarity Rarity)
+{
+	switch (Rarity)
+	{
+	case EMy_ItemRarity::Uncommon: return FLinearColor(0.30f, 0.85f, 0.35f);
+	case EMy_ItemRarity::Rare: return FLinearColor(0.25f, 0.55f, 1.00f);
+	case EMy_ItemRarity::Epic: return FLinearColor(0.72f, 0.35f, 1.00f);
+	case EMy_ItemRarity::Legendary: return FLinearColor(1.00f, 0.72f, 0.15f);
+	default: return FLinearColor(0.92f, 0.92f, 0.92f);
+	}
+}
+
 /*
  * 物品表的一行（My_DT_Items）：描述「这个东西是什么」
  *

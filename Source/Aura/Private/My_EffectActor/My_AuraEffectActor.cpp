@@ -10,6 +10,9 @@ AMy_AuraEffectActor::AMy_AuraEffectActor()
 {
 	PrimaryActorTick.bCanEverTick = false;
 
+	/* 复制到客户端：掉落的药水服务器 Spawn 后，客户端也要能看见模型 */
+	bReplicates = true;
+
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>("SceneRoot"));
 }
 
@@ -20,6 +23,9 @@ void AMy_AuraEffectActor::BeginPlay()
 
 void AMy_AuraEffectActor::ApplyEffectToTarget(AActor* TargetActor, TSubclassOf<UGameplayEffect> GameplayEffectClass)
 {
+	/* 只在服务器应用 GE：客户端也有这个 Actor（用于显示），Overlap 同样会触发，不能重复套效果 */
+	if (!HasAuthority()) return;
+
 	if (TargetActor->ActorHasTag(FName("Enemy")) && !bApplyEffectToEnemies) return;
 	UAbilitySystemComponent* TargetASC = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(TargetActor);
 	//ApplyEffectToTarget()主要使用在碰撞检测中，如果target没有ASC直接返回
