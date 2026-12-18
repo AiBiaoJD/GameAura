@@ -29,11 +29,12 @@ inline FLinearColor GetItemRarityColor(EMy_ItemRarity Rarity)
 {
 	switch (Rarity)
 	{
-	case EMy_ItemRarity::Uncommon: return FLinearColor(0.30f, 0.85f, 0.35f);
-	case EMy_ItemRarity::Rare: return FLinearColor(0.25f, 0.55f, 1.00f);
-	case EMy_ItemRarity::Epic: return FLinearColor(0.72f, 0.35f, 1.00f);
-	case EMy_ItemRarity::Legendary: return FLinearColor(1.00f, 0.72f, 0.15f);
-	default: return FLinearColor(0.92f, 0.92f, 0.92f);
+	/* 纯色：主通道拉满、其余通道压低；Additive 下强度别超过 1，否则会过曝发白 */
+	case EMy_ItemRarity::Uncommon: return FLinearColor(0.05f, 0.85f, 0.15f);
+	case EMy_ItemRarity::Rare: return FLinearColor(0.05f, 0.30f, 1.00f);
+	case EMy_ItemRarity::Epic: return FLinearColor(0.55f, 0.10f, 1.00f);
+	case EMy_ItemRarity::Legendary: return FLinearColor(1.00f, 0.55f, 0.05f);
+	default: return FLinearColor(0.85f, 0.85f, 0.85f);
 	}
 }
 

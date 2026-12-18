@@ -4,7 +4,11 @@
 
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "My_GameMode/My_GameState.h"
+#include "My_AbilitySystem/Data/My_LootBeamStyle.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GameFramework/Pawn.h"
@@ -14,10 +18,14 @@
 
 AMy_LootPickup::AMy_LootPickup()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	/* 只有生成后的下落动画需要 Tick，平时关掉 */
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 
 	/* 掉落物要复制到客户端，否则只有服务器能看见 */
 	bReplicates = true;
+	/* 位置不复制：生成位置靠初始复制给客户端，下落两端各自按同一公式算，避免服务器/客户端互相覆盖 */
+	SetReplicateMovement(false);
 
 	PickupSphere = CreateDefaultSubobject<USphereComponent>(TEXT("PickupSphere"));
 	SetRootComponent(PickupSphere);
@@ -47,18 +55,26 @@ AMy_LootPickup::AMy_LootPickup()
 	NearbySphere->OnComponentBeginOverlap.AddDynamic(this, &AMy_LootPickup::OnNearbyBeginOverlap);
 	NearbySphere->OnComponentEndOverlap.AddDynamic(this, &AMy_LootPickup::OnNearbyEndOverlap);
 
-	/* 稀有度光柱：引擎自带圆柱，材质在 My_BP_LootPickup 的 BeamMesh 上配（Additive + 参数 Color） */
+	/* 稀有度光柱：引擎自带圆锥（底粗顶尖，像光束），材质在 My_BP_LootPickup 的 BeamMesh 上配（Additive + 参数 Color） */
 	BeamMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BeamMesh"));
 	BeamMesh->SetupAttachment(PickupSphere);
 	BeamMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BeamMesh->SetGenerateOverlapEvents(false);
-	BeamMesh->SetRelativeLocation(FVector(0.f, 0.f, 60.f));
-	BeamMesh->SetRelativeScale3D(FVector(0.30f, 0.30f, 1.2f));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> BeamMeshAsset(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	BeamMesh->SetRelativeLocation(FVector(0.f, 0.f, 45.f));
+	BeamMesh->SetRelativeScale3D(FVector(0.14f, 0.14f, 0.9f));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> BeamMeshAsset(TEXT("/Engine/BasicShapes/Cone.Cone"));
 	if (BeamMeshAsset.Succeeded())
 	{
 		BeamMesh->SetStaticMesh(BeamMeshAsset.Object);
 	}
+
+	/* 地面光晕：照亮光柱脚下的地面，颜色在 ApplyRarityVisual 里按稀有度设置 */
+	GlowLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("GlowLight"));
+	GlowLight->SetupAttachment(PickupSphere);
+	GlowLight->SetRelativeLocation(FVector(0.f, 0.f, 20.f));
+	GlowLight->SetIntensity(350.f);
+	GlowLight->SetAttenuationRadius(260.f);
+	GlowLight->SetCastShadows(false);
 }
 
 void AMy_LootPickup::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -71,17 +87,95 @@ void AMy_LootPickup::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(AMy_LootPickup, Rarity);
 }
 
+void AMy_LootPickup::BeginPlay()
+{
+	Super::BeginPlay();
+	StartFall();
+}
+
+void AMy_LootPickup::StartFall()
+{
+	if (GetWorld() == nullptr) return;
+
+	/* 从当前位置往下找地面（只打静态物体）：生成点在地面上方时，做一段自由落体 */
+	const FVector Start = GetActorLocation();
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LootFallGround), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Start, Start - FVector(0.f, 0.f, 500.f), ECC_WorldStatic, Params))
+	{
+		FallGroundZ = Hit.Location.Z;
+	}
+	else
+	{
+		FallGroundZ = Start.Z;
+	}
+
+	FallStartZ = Start.Z;
+	if (FallStartZ - FallGroundZ < 5.f)
+	{
+		/* 已经在地面：不用下落 */
+		bFalling = false;
+		SetActorTickEnabled(false);
+		return;
+	}
+
+	bFalling = true;
+	FallStartTime = GetWorld()->GetTimeSeconds();
+	SetActorTickEnabled(true);
+}
+
+void AMy_LootPickup::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (!bFalling || GetWorld() == nullptr) return;
+
+	/* 简单重力下落：z = z0 - 0.5 * g * t²（g = 980 cm/s²） */
+	const float T = GetWorld()->GetTimeSeconds() - FallStartTime;
+	const float Z = FallStartZ - 0.5f * 980.f * T * T;
+
+	FVector Location = GetActorLocation();
+	if (Z <= FallGroundZ)
+	{
+		Location.Z = FallGroundZ;
+		SetActorLocation(Location);
+		bFalling = false;
+		SetActorTickEnabled(false);
+		return;
+	}
+	Location.Z = Z;
+	SetActorLocation(Location);
+}
+
 void AMy_LootPickup::InitPickup(const FDataTableRowHandle& InItemRow, int32 InCount)
 {
 	ItemRow = InItemRow;
 	ItemId = InItemRow.RowName;
 	Count = FMath::Max(1, InCount);
 
-	/* 从物品表读地上模型和缩放：表里没配就保持蓝图默认网格 */
-	if (const FMy_ItemRow* Row = GetItemRow())
+	/* 材料类掉落物统一表现：GameState 里配一次（模型/缩放），所有材料共用；
+	 * 开关关掉或没配统一模型时，回退到物品表每行的 WorldMesh / WorldScale */
+	const FMy_ItemRow* Row = GetItemRow();
+	bool bUsedDefaultVisual = false;
+	if (const UWorld* World = GetWorld())
+	{
+		if (const AMy_GameState* GameState = World->GetGameState<AMy_GameState>())
+		{
+			if (GameState->bUseDefaultLootVisual && GameState->DefaultLootMesh != nullptr)
+			{
+				WorldMeshAsset = GameState->DefaultLootMesh;
+				WorldScale = FMath::Max(0.01f, GameState->DefaultLootScale);
+				bUsedDefaultVisual = true;
+			}
+		}
+	}
+	if (!bUsedDefaultVisual && Row != nullptr)
 	{
 		WorldMeshAsset = Row->WorldMesh.LoadSynchronous();
 		WorldScale = FMath::Max(0.01f, Row->WorldScale);
+	}
+	if (Row != nullptr)
+	{
 		Rarity = Row->Rarity;
 	}
 
@@ -117,32 +211,64 @@ void AMy_LootPickup::ApplyRarityVisual()
 {
 	if (BeamMesh == nullptr) return;
 
+	/* 默认样式（GameState 没配 DA_LootBeamStyle 时兜底） */
+	FLinearColor Color = GetItemRarityColor(Rarity);
+	float BeamHeight = 0.9f;
+	float BeamRadius = 0.14f;
+	switch (Rarity)
+	{
+	case EMy_ItemRarity::Uncommon: BeamHeight = 1.0f;
+		break;
+	case EMy_ItemRarity::Rare: BeamHeight = 1.1f;
+		break;
+	case EMy_ItemRarity::Epic: BeamHeight = 1.25f;
+		break;
+	case EMy_ItemRarity::Legendary: BeamHeight = 1.4f;
+		BeamRadius = 0.16f;
+		break;
+	default: break;
+	}
+	float GlowIntensity = 350.f;
+	float GlowRadius = 260.f;
+
+	/* 统一配置：BP_MyGameState 的 LootBeamStyle 指向 DA_LootBeamStyle 时，按稀有度读配置 */
+	if (const UWorld* World = GetWorld())
+	{
+		if (const AMy_GameState* GameState = World->GetGameState<AMy_GameState>())
+		{
+			if (const UMy_LootBeamStyle* StyleAsset = GameState->LootBeamStyle)
+			{
+				const FMy_LootBeamRarityStyle& Style = StyleAsset->GetStyle(Rarity);
+				Color = Style.Color;
+				BeamHeight = Style.BeamHeight;
+				BeamRadius = Style.BeamRadius;
+				GlowIntensity = StyleAsset->GlowIntensity;
+				GlowRadius = StyleAsset->GlowRadius;
+			}
+		}
+	}
+
 	if (BeamMID == nullptr)
 	{
 		BeamMID = BeamMesh->CreateDynamicMaterialInstance(0);
 	}
 	if (BeamMID != nullptr)
 	{
-		BeamMID->SetVectorParameterValue(TEXT("Color"), GetItemRarityColor(Rarity));
+		BeamMID->SetVectorParameterValue(TEXT("Color"), Color);
 	}
 
-	/* 稀有度越高，光柱越高（圆柱基础高 100，1.2 = 120cm） */
-	float BeamHeight = 1.2f;
-	switch (Rarity)
-	{
-	case EMy_ItemRarity::Uncommon: BeamHeight = 1.4f;
-		break;
-	case EMy_ItemRarity::Rare: BeamHeight = 1.6f;
-		break;
-	case EMy_ItemRarity::Epic: BeamHeight = 1.8f;
-		break;
-	case EMy_ItemRarity::Legendary: BeamHeight = 2.0f;
-		break;
-	default: break;
-	}
-	BeamMesh->SetRelativeScale3D(FVector(0.30f, 0.30f, BeamHeight));
-	/* 圆柱默认高 100、中心在原点：把中心抬到半高，让底边贴地 */
+	/* 圆锥基础高 100、底面半径 50：缩放 (BeamRadius, BeamRadius, BeamHeight) */
+	BeamMesh->SetRelativeScale3D(FVector(BeamRadius, BeamRadius, BeamHeight));
+	/* 中心抬到半高，让底边贴地 */
 	BeamMesh->SetRelativeLocation(FVector(0.f, 0.f, BeamHeight * 50.f));
+
+	/* 地面光晕颜色/强度/半径跟稀有度和全局配置走 */
+	if (GlowLight != nullptr)
+	{
+		GlowLight->SetLightColor(Color);
+		GlowLight->SetIntensity(GlowIntensity);
+		GlowLight->SetAttenuationRadius(GlowRadius);
+	}
 }
 
 void AMy_LootPickup::OnRep_WorldMeshAsset()

@@ -21683,3 +21683,100 @@ ItemId / 网格 / 缩放变化后要改显示，所以才有 OnRep。
 > **「生成」和「初始化」不是同一时刻：SpawnActor 里 Overlap 就可能触发，此时数据还是空的
 > —— 兜底过滤空数据 + 数据写完/复制到达时各补刷一次；
 > 「值等于默认值的属性不会复制」—— 外观初始化挂在必触发的 OnRep（ItemId）上，别只靠 Rarity 的 OnRep。**
+
+# 第 119 章 掉落表现打磨：锥形光柱、统一配置、自写下落与光柱样式 DA
+
+## 119.1 这一章做了什么
+
+第 118 章把光柱和附近列表跑通了，但实机效果很糙：光柱像圆柱、白绿分不清、掉落物悬空不会掉、
+材料模型画风不搭。这一章全是**表现层打磨 + 配置集中**：
+- 光柱从 Cylinder 换 Cone、改纯色、加地面 PointLight 光晕；
+- 掉落物素材换成 Tripo 生成的布袋 `SM_LootBag`（GLB 导入）；
+- 模型 / 缩放 / 生成高度 / 散布统一挪到 `BP_MyGameState` 类默认值；
+- 掉落物改成「射线找地面 + 自写自由落体」；
+- 新增光柱全局样式 DataAsset `DA_LootBeamStyle`（按稀有度五档）；
+- 删掉误建的 UI 样式面板与自动生成的 UI 基类。
+
+## 119.2 光柱：从圆柱到锥形 + 纯色
+
+- 换 `/Engine/BasicShapes/Cone`：**基础高 100、底面半径 50、中心在原点**。缩放
+  `(BeamRadius, BeamRadius, BeamHeight)`，位置 `(0, 0, BeamHeight * 50)` 让底边贴地
+  （和 Cylinder 一样是中心对齐，不是底对齐）。
+- 颜色“白绿分不清”的根因：`M_LootBeam` 是 Unlit + Additive，`Color × Intensity` 超过 1
+  被色调映射压成白。**颜色要纯色**（主通道 1，其余 ≤ 0.3），`Intensity` 降到 1，
+  地面光 `GlowLight` 强度 900 → 350。
+- `M_LootBeam` 节点链：
+  - 竖直渐变：`TexCoord → ComponentMask(G) → OneMinus → Power(1.2)`（底亮顶淡）；
+  - 横向柔边：`Fresnel(2.5, 0.05) → Multiply(0.8) → OneMinus`；
+  - `Color × 竖直 × 横向 × Intensity → Emissive`。
+  - 右键没有 `Split Struct Pin` 时用 `ComponentMask` 取通道。
+- 光柱尺寸再压矮：0.9 / 1.0 / 1.1 / 1.25 / 1.4，底面半径 0.14（Legendary 0.16）。
+
+## 119.3 掉落物素材：Nano Banana → Tripo → GLB
+
+- 2D 生图（Nano Banana）出白布袋图 → Tripo（中国 VAST，H2.5 免费可导出）图生 3D → 下载 zip。
+- 踩坑：
+  - 资产名带 UUID（`tripo_convert_...`）→ `Failed to create asset`，重命名 `SM_LootBag` 即可；
+  - FBX（Blender 5.0.1 导出 7.4）导入报 `all of its polygons are degenerate` →
+    改导 **GLB**，启用 `glTF Importer` 插件、勾 Convert Scene → 成功。
+- `My_DT_Items` 材料 5 行 `WorldMesh = SM_LootBag`，`WorldScale = 0.3`；药水两行不变。
+
+## 119.4 统一配置放 GameState（不再每行改 5 次）
+
+`AMy_GameState` 新增（全部 `EditDefaultsOnly`，类默认值两端一致，不复制）：
+
+| 字段 | 默认 | 作用 |
+|---|---|---|
+| `bUseDefaultLootVisual` | true | 总开关：开 = 用下面统一配置，关 = 读表每行 |
+| `DefaultLootMesh` | 空 | 统一地上模型 |
+| `DefaultLootScale` | 0.3 | 统一缩放 |
+| `LootDropHeight` | 60 | 离地生成高度（cm） |
+| `LootSpawnRadius` | 180 | 水平散布半径（cm） |
+| `LootBeamStyle` | 空 | 光柱全局样式 DA（见 119.6） |
+
+- `InitPickup` 读 `DefaultLootMesh / DefaultLootScale`，没配才回退物品表行；
+- `SpawnLoot` 读 `LootDropHeight / LootSpawnRadius`，关掉开关才回退 `My_DT_LootTable` 行里的
+  `SpawnHeight / SpawnRadius`；
+- 配置入口是 `BP_MyGameState` 类默认值 `My_Loot` 分类 —— **一次填好，所有材料共用**。
+
+## 119.5 掉落物落地：射线找地面 + 自写自由落体
+
+- `SpawnLoot`：从 `BaseLocation + 50cm` 向下 500cm `LineTraceSingleByChannel(ECC_WorldStatic)`
+  找 `GroundZ`，生成点 = `(BaseX, BaseY, GroundZ + SpawnHeight) + 水平随机`。
+- `AMy_LootPickup`：`bCanEverTick = true`、`bStartWithTickEnabled = false`（平时不开 Tick）；
+  `SetReplicateMovement(false)`（位置不复制）。
+  - `BeginPlay → StartFall()`：再射线找地面，高差 < 5cm 不开 Tick；
+  - `Tick`：`Z = FallStartZ - 0.5 * 980 * T²`，落到地面关 Tick。
+- **为什么不挂物理组件**：`CharacterMovementComponent` 只能挂 `ACharacter`，普通 Actor 没有重力；
+  `ProjectileMovementComponent` 要碰撞体、要自己 `SetIsReplicated(true)` 管同步。
+- 自写下落的网络思路：**两端各自确定性算**（同样的起点、同样的 980、同样的 TimeSeconds），
+  不靠位置复制；只在服务器 `SpawnLoot` 生成，客户端由复制生成的 Actor 在 `BeginPlay` 自己算一遍。
+
+## 119.6 光柱全局样式 DataAsset（DA vs DataTable）
+
+- 新增 `My_LootBeamStyle.h`：`FMy_LootBeamRarityStyle { Color, BeamHeight, BeamRadius }` +
+  `UMy_LootBeamStyle : UDataAsset`（Common/Uncommon/Rare/Epic/Legendary 五档 + `GlowIntensity`
+  / `GlowRadius` + `GetStyle(Rarity)`）。
+- `ApplyRarityVisual()`：先给 C++ 默认兜底 → 若 `GameState->LootBeamStyle` 有值就按稀有度取
+  Color/Height/Radius 与光晕参数 → 套到 `BeamMID`、`BeamMesh` 缩放/位置、`GlowLight`。
+- **为什么用 DA 不用 DataTable**：
+  - DataTable 是「一行一条记录」的集合（物品表、掉落表），按 RowName 查，适合多行批量；
+  - 光柱样式只有一份、五档嵌套、还有一个全局光晕字段 —— 放表里要么五行重复填全局值，
+    要么再拆一个资产；而且 RowName 拼错编译期查不出、结构体改字段要重导表；
+  - DataAsset 是「一份配置对象」，可直接取色器调色、拖资产、加字段旧资产自动取默认值。
+  - 判断口诀：**一行一条、会不断增加、要导表 → DataTable；只有一份、嵌套结构、挂引用 → DataAsset**。
+- 注意：DA 里五档 Color 默认白色，挂上 `LootBeamStyle` 就会覆盖 C++ 兜底，必须手动填五档颜色。
+- 拾取列表文字颜色仍走 `GetItemRarityColor`（`My_Aura_Controller.cpp`），暂不接 DA。
+
+## 119.7 两个小坑
+
+- 列表滚动条滚不动：根 Canvas `Visibility = HitTestInvisible` 会让**整个子树不接鼠标** →
+  改 `SelfHitTestInvisible`，`ScrollBox` 保持 `Visible`（Consume Mouse Wheel）。
+- 误建的 `My_LootUIStyle.h`（UI 样式面板）不是想要的东西 → 删除；自动生成的
+  `My_LootRowWidget / My_LootListWidget` 基类和 `gen_loot_ui.py` 也一并删除，WBP 父类用 `UserWidget`。
+
+## 119.8 一句话总结
+
+> **光柱 = Cone 缩放 (半径, 半径, 高度) + 中心抬到半高；Additive 材质颜色要纯、Intensity 压到 1 否则过曝发白；
+> 全局配置放 GameState 类默认值（两端一致不复制），样式面板用 DataAsset（一份嵌套配置）而不是 DataTable（多行记录）；
+> 自写落地靠两端确定性计算，不复制位置。**

@@ -11,6 +11,7 @@ class USphereComponent;
 class UStaticMeshComponent;
 class UStaticMesh;
 class UMaterialInstanceDynamic;
+class UPointLightComponent;
 class UPrimitiveComponent;
 class AMy_Aura_Controller;
 
@@ -25,7 +26,7 @@ class AMy_Aura_Controller;
  *
  * 这个类按下面的分块看：
  *   1. 公共接口（InitPickup / Getter / EndPlay）
- *   2. 组件（PickupSphere / PickupMesh / NearbySphere / BeamMesh）
+ *   2. 组件（PickupSphere / PickupMesh / NearbySphere / BeamMesh / GlowLight）
  *   3. 复制数据（ItemId / Count / WorldMeshAsset / WorldScale / Rarity）
  *   4. 外观（ApplyPickupVisual / ApplyRarityVisual）
  *   5. 拾取逻辑（OnPickupSphereOverlap / PickupDelay）
@@ -97,6 +98,10 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BeamMID;
 
+	/* 地面光晕：照亮光柱脚下的地面，颜色在 ApplyRarityVisual 里按稀有度设置 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "My_Loot|Pickup")
+	TObjectPtr<UPointLightComponent> GlowLight;
+
 	/* ==================== 3. 复制数据（服务器设，客户端靠复制拿到） ==================== */
 
 	/* 物品 ID（= 物品表行名），复制给客户端 */
@@ -138,6 +143,17 @@ protected:
 
 	/* 把 WorldMeshAsset / WorldScale 应用到 PickupMesh 上 */
 	void ApplyPickupVisual();
+
+	/* 生成后从空中落到地面的简单下落（两端各自按同一公式算，不靠位置复制） */
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+	void StartFall();
+
+	/* 下落动画状态 */
+	bool bFalling = false;
+	float FallStartTime = 0.f;
+	float FallStartZ = 0.f;
+	float FallGroundZ = 0.f;
 
 	/* ==================== 5. 拾取逻辑 ==================== */
 

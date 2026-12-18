@@ -15,6 +15,7 @@
 #include "Aura/Public/My_AbilitySystem/My_AuraAttributeSet.h"
 #include "My_AI/My_AuraAIController.h"
 #include "Engine/World.h"
+#include "My_GameMode/My_GameState.h"
 #include "My_AbilitySystem/Data/My_LootTable.h"
 #include "My_EffectActor/My_LootPickup.h"
 
@@ -78,10 +79,26 @@ void AEnemy_Characte::SpawnLoot()
 	const float CapsuleHalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	const FVector BaseLocation = GetActorLocation() - FVector(0.f, 0.f, CapsuleHalfHeight); // 落到脚底
 
-	/* 散布半径/高度/调试球配在掉落表这一行里，按怪单独调 */
-	const float SpawnRadius = FMath::Max(0.f, LootRow->SpawnRadius);
-	const float SpawnHeight = FMath::Max(0.f, LootRow->SpawnHeight);
+	/* 散布半径/高度：优先用 GameState 的统一配置（BP_MyGameState 里改一次全材料生效），
+	 * 开关关掉或没配时回退到掉落表这一行的 SpawnRadius / SpawnHeight */
+	const AMy_GameState* GameState = GetWorld() ? GetWorld()->GetGameState<AMy_GameState>() : nullptr;
+	const bool bUseDefaultLootConfig = GameState != nullptr && GameState->bUseDefaultLootVisual;
+	const float SpawnRadius = FMath::Max(0.f, bUseDefaultLootConfig ? GameState->LootSpawnRadius : LootRow->SpawnRadius);
+	const float SpawnHeight = FMath::Max(0.f, bUseDefaultLootConfig ? GameState->LootDropHeight : LootRow->SpawnHeight);
 	const bool bDrawDebug = LootRow->bDebugDrawSpawn;
+
+	/* 找地面：从脚底上方往下射线（只打静态物体），掉落物生成在地面上方 SpawnHeight 处，再由 Pickup 自己落到地面 */
+	float GroundZ = BaseLocation.Z;
+	{
+		FHitResult GroundHit;
+		const FVector TraceStart = BaseLocation + FVector(0.f, 0.f, 50.f);
+		const FVector TraceEnd = BaseLocation - FVector(0.f, 0.f, 500.f);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(SpawnLootGround), false, this);
+		if (GetWorld()->LineTraceSingleByChannel(GroundHit, TraceStart, TraceEnd, ECC_WorldStatic, Params))
+		{
+			GroundZ = GroundHit.Location.Z;
+		}
+	}
 
 	for (const FMy_LootDrop& Drop : Drops)
 	{
@@ -90,8 +107,8 @@ void AEnemy_Characte::SpawnLoot()
 		const FMy_ItemRow* ItemRow = ItemTable->FindRow<FMy_ItemRow>(Drop.ItemRow.RowName, TEXT("AEnemy_Characte::SpawnLoot"));
 		if (ItemRow == nullptr || ItemRow->PickupClass == nullptr) continue;
 
-		const FVector Offset = FVector(FMath::FRandRange(-SpawnRadius, SpawnRadius), FMath::FRandRange(-SpawnRadius, SpawnRadius), SpawnHeight);
-		const FVector SpawnLocation = BaseLocation + Offset;
+		const FVector Offset = FVector(FMath::FRandRange(-SpawnRadius, SpawnRadius), FMath::FRandRange(-SpawnRadius, SpawnRadius), 0.f);
+		const FVector SpawnLocation = FVector(BaseLocation.X, BaseLocation.Y, GroundZ + SpawnHeight) + Offset;
 		AActor* PickupActor = GetWorld()->SpawnActor<AActor>(ItemRow->PickupClass, SpawnLocation, FRotator::ZeroRotator);
 
 		if (bDrawDebug)
