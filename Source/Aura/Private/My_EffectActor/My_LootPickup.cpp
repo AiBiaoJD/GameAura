@@ -9,12 +9,40 @@
 #include "Engine/World.h"
 #include "My_GameMode/My_GameState.h"
 #include "My_AbilitySystem/Data/My_LootBeamStyle.h"
+#include "My_AbilitySystem/Data/My_LootAnimStyle.h"
+#include "Curves/CurveFloat.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
 #include "My_Controler/My_AuraPlayerState.h"
 #include "My_Controler/My_Aura_Controller.h"
+
+namespace
+{
+	/* UE5.2 的 FMath 没有 Tanh，用 e^(2x) 推一个：tanh(x) = (e^2x - 1) / (e^2x + 1) */
+	float TanhFast(float X)
+	{
+		const float E = FMath::Exp(2.f * X);
+		return (E - 1.f) / (E + 1.f);
+	}
+
+	/* 高度兜底：主弹跳 0→1→0（前 62%）+ 小回弹 0→0.28→0（62%~86%），之后落地 */
+	float DefaultHeightAlpha(float P)
+	{
+		if (P < 0.62f)
+		{
+			const float Q = P / 0.62f;
+			return 4.f * Q * (1.f - Q);
+		}
+		if (P < 0.86f)
+		{
+			const float Q = (P - 0.62f) / 0.24f;
+			return 0.28f * 4.f * Q * (1.f - Q);
+		}
+		return 0.f;
+	}
+}
 
 AMy_LootPickup::AMy_LootPickup()
 {
@@ -97,7 +125,7 @@ void AMy_LootPickup::StartFall()
 {
 	if (GetWorld() == nullptr) return;
 
-	/* 从当前位置往下找地面（只打静态物体）：生成点在地面上方时，做一段自由落体 */
+	/* 从当前位置往下找地面（只打静态物体） */
 	const FVector Start = GetActorLocation();
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LootFallGround), false, this);
@@ -111,6 +139,23 @@ void AMy_LootPickup::StartFall()
 	}
 
 	FallStartZ = Start.Z;
+
+	/* 曲线弹跳动画：根节点直接落在地面（不先自由落体），之后整体（网格+光柱+光晕）按曲线弹起 */
+	const AMy_GameState* GameState = GetWorld()->GetGameState<AMy_GameState>();
+	const UMy_LootAnimStyle* AnimStyle = GameState ? GameState->LootAnimStyle.Get() : nullptr;
+	if (AnimStyle != nullptr && AnimStyle->bEnableDropAnim)
+	{
+		FVector Location = Start;
+		Location.Z = FallGroundZ;
+		SetActorLocation(Location);
+
+		bFalling = true;
+		FallStartTime = GetWorld()->GetTimeSeconds();
+		SetActorTickEnabled(true);
+		return;
+	}
+
+	/* 没配动画（或总开关关闭）：走原来的自由落体 */
 	if (FallStartZ - FallGroundZ < 5.f)
 	{
 		/* 已经在地面：不用下落 */
@@ -130,21 +175,83 @@ void AMy_LootPickup::Tick(float DeltaSeconds)
 
 	if (!bFalling || GetWorld() == nullptr) return;
 
-	/* 简单重力下落：z = z0 - 0.5 * g * t²（g = 980 cm/s²） */
 	const float T = GetWorld()->GetTimeSeconds() - FallStartTime;
-	const float Z = FallStartZ - 0.5f * 980.f * T * T;
 
-	FVector Location = GetActorLocation();
-	if (Z <= FallGroundZ)
+	/* 全局动画样式（BP_MyGameState 的 LootAnimStyle）：为空或总开关关闭 → 原来的自由落体 */
+	const AMy_GameState* GameState = GetWorld()->GetGameState<AMy_GameState>();
+	const UMy_LootAnimStyle* AnimStyle = GameState ? GameState->LootAnimStyle.Get() : nullptr;
+	if (AnimStyle == nullptr || !AnimStyle->bEnableDropAnim)
 	{
-		Location.Z = FallGroundZ;
+		/* 简单重力下落：z = z0 - 0.5 * g * t²（g = 980 cm/s²） */
+		const float Z = FallStartZ - 0.5f * 980.f * T * T;
+		FVector Location = GetActorLocation();
+		if (Z <= FallGroundZ)
+		{
+			Location.Z = FallGroundZ;
+			SetActorLocation(Location);
+			bFalling = false;
+			SetActorTickEnabled(false);
+			return;
+		}
+		Location.Z = Z;
 		SetActorLocation(Location);
-		bFalling = false;
-		SetActorTickEnabled(false);
 		return;
 	}
-	Location.Z = Z;
+
+	const float Duration = FMath::Max(0.05f, AnimStyle->DropDuration);
+	/* 弹起高度沿用 GameState 的 LootDropHeight（曲线输出 0~1 倍率 × 它） */
+	const float BounceHeight = FMath::Max(0.f, GameState ? GameState->LootDropHeight : 60.f);
+
+	float Height = 0.f;       // 相对地面的高度 cm
+	float ScaleFactor = 1.f;  // 整体缩放
+	float Yaw = 0.f;
+
+	if (T < Duration)
+	{
+		const float P = T / Duration;
+
+		/* 高度：曲线（横轴秒，纵轴 0~1 倍率）；没配就用默认双段弹跳（主弹跳 + 小回弹） */
+		const float HeightAlpha = AnimStyle->DropHeightCurve
+			? AnimStyle->DropHeightCurve->GetFloatValue(T)
+			: DefaultHeightAlpha(P);
+		Height = FMath::Max(0.f, HeightAlpha * BounceHeight);
+
+		/* 缩放：曲线（0.6 → 1.0 → 1.12 → 1.0）；没配就用 Tanh 缓动 + 落地小回弹 */
+		if (AnimStyle->DropScaleCurve)
+		{
+			ScaleFactor = AnimStyle->DropScaleCurve->GetFloatValue(T);
+		}
+		else if (P < 0.62f)
+		{
+			const float Q = P / 0.62f;
+			ScaleFactor = FMath::Lerp(0.6f, 1.0f, 0.5f * (1.f + TanhFast((Q - 0.5f) * 6.f)));
+		}
+		else
+		{
+			const float Q = (P - 0.62f) / 0.38f;
+			ScaleFactor = 1.f + 0.12f * FMath::Sin(PI * Q);
+		}
+
+		/* 自转：曲线（Yaw 角度）；没配就转一圈 0 → 360 */
+		Yaw = AnimStyle->DropSpinCurve ? AnimStyle->DropSpinCurve->GetFloatValue(T) : 360.f * P;
+	}
+	else
+	{
+		/* 落地后待机：上下浮动（0 ~ 幅度）+ 慢速自转；Duration 到点强制回到地面，曲线结尾没拉到 0 也不会悬空 */
+		const float IdleT = T - Duration;
+		const float BobPeriod = FMath::Max(0.1f, AnimStyle->IdleBobPeriod);
+		Height = AnimStyle->IdleBobAmplitude * 0.5f * (1.f - FMath::Cos(2.f * PI * IdleT / BobPeriod));
+		ScaleFactor = 1.f;
+		const float EndYaw = AnimStyle->DropSpinCurve ? AnimStyle->DropSpinCurve->GetFloatValue(Duration) : 360.f;
+		Yaw = EndYaw + AnimStyle->IdleSpinSpeed * IdleT;
+	}
+
+	/* 整体一起动：根节点（网格 + 光柱 + 光晕）一起抬升 / 缩放 / 自转，光柱和物品始终成比例 */
+	FVector Location = GetActorLocation();
+	Location.Z = FallGroundZ + Height;
 	SetActorLocation(Location);
+	SetActorRotation(FRotator(0.f, Yaw, 0.f));
+	SetActorScale3D(FVector(FMath::Max(0.01f, ScaleFactor)));
 }
 
 void AMy_LootPickup::InitPickup(const FDataTableRowHandle& InItemRow, int32 InCount)

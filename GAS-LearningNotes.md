@@ -21780,3 +21780,116 @@ ItemId / 网格 / 缩放变化后要改显示，所以才有 OnRep。
 > **光柱 = Cone 缩放 (半径, 半径, 高度) + 中心抬到半高；Additive 材质颜色要纯、Intensity 压到 1 否则过曝发白；
 > 全局配置放 GameState 类默认值（两端一致不复制），样式面板用 DataAsset（一份嵌套配置）而不是 DataTable（多行记录）；
 > 自写落地靠两端确定性计算，不复制位置。**
+# 第 120 章 物品/掉落表扩充、图标流程、召唤两 bug 与掉落弹跳动画（C++ Tick + 曲线）
+
+## 120.1 这一章做了什么
+
+第 119 章把掉落表现打磨了一遍，这一章先把「内容量」补齐，再回头修两个召唤 bug，
+最后把掉落物弹跳动画从「自写自由落体」升级成「C++ Tick + CurveFloat 全局样式」：
+- `My_DT_Items` 扩到 24 行（药水 2 + 材料/装备 22，白/绿/蓝/紫/金五档）；
+- `My_DT_LootTable` 合并成**一张表 7 行**（6 种敌人 + Boss 占位），原神式分层掉落；
+- Nano Banana 出图标 + Pillow 品红键抠图，14 张导入 `Content/Assets/UI/Pickups/`；
+- 修远程恶魔「眩晕星星」与 `My_GA_Summon` 的 `Accessed None`；
+- 新增 `UMy_LootAnimStyle`（DA）+ 三条 CurveFloat，掉落物整体弹跳 / 缩放 / 自转 / 待机浮动。
+
+## 120.2 物品表与单张掉落表（原神式分层）
+
+- 物品表 24 行：药水 2 行（HealthPotion / ManaPotion）沿用原样；材料 + 装备 22 行，
+  `PickupClass` 统一 `My_BP_LootPickup`、`WorldMesh` 统一 `SM_LootBag`、`WorldScale 0.3`，
+  装备 `MaxStack = 1`，其余 99，`Icon` 命名统一 `T_<RowName>`。
+- 稀有度分布：白 4（GoblinTooth / SlingshotStone / GhoulClaw / DemonAsh）、
+  绿 5（JadeShard / GoblinCharm / SlingshotLeather / CursedBone / DemonHorn）、
+  蓝 5（MagicCrystal / ShamanTotem / StoneHeart / DemonEmber / GoblinSlayerDagger）、
+  紫 4（ShadowShard / ShamanRitualStaff / StoneguardPlate / DemonHunterRing）、
+  金 4（StarCore / GoblinKingCrown / AbyssCore / StarlightAmulet）。
+- 掉落表 7 行：`Goblin_Melee` / `Goblin_Ranged` / `Goblin_Shaman` / `Ghoul_Brute` /
+  `Demon_Warrior` / `Demon_Ranger` / `Boss_DemonLord`（`EnemyClass` 先填 None 占位）。
+- **抽取语义（要记牢）**：每个 Roll 按 Weight **有放回**抽 1 条，同物品合并；
+  `MinLevel` 是等级门槛、`MaxLevel = 0` 无上限；`ItemRow` 为空的条目 = 空奖；
+  **要让每档必出，就拆成多个池、每池 `MinRolls = MaxRolls = 1`**。
+- 分层思路：必掉池（低阶材料，白为主）+ 进阶池（0~1 抽，靠 `None` 权重压掉率）
+  + 装备池（0~1 抽，低权重）+ 药水池；精英/Boss 提高蓝紫金权重与抽取次数。
+- 等级门槛对齐：白 1 / 绿 2 / 蓝 3 / 紫 5 / 金 8（`MinLevel`）。
+- 测试技巧：想一次看全五档颜色，临时把 `Goblin_Melee` 拆 5 个必掉池，每种材料各一池；
+  测完再改回正式表。
+- 只保留 `Saved/DataTableImport/My_DT_Items.json` 与 `My_DT_LootTable.json` 两份源文件，
+  其余备份删掉（不回退）。
+
+## 120.3 图标：Nano Banana 生图 + Pillow 品红键抠图
+
+- 生图规格：1:1、1024×1024、**纯品红 `#FF00FF` 背景**；参考图 `Ref_GoblinTooth_white.jpg`
+  （白底版，避免品红渗进描边），提示词加 `match the art style of the reference image exactly`。
+- 抠图思路（品红键，比「按颜色距离」干净）：
+  - `m = min(R, B) - G`：品红背景与紫边 m 极大，一刀切；前景暖色/冷色 m 都小；
+  - `MinFilter(3)` 腐蚀 1px + `GaussianBlur(1)` 羽化，边缘再把品红溢色压回去；
+  - 裁切居中留 8~10% 边距，缩到 512×512 PNG，`alpha < 24` 的像素清零。
+- UE 贴图设置：`Texture Group = UI`、`Compression Settings = UserInterface2D (RGBA)`、
+  `sRGB = true`、`Mip Gen Settings = NoMipmaps`。
+- 旧 4 张别删：`T_Potion_Red / T_Potion_Blue` 仍被物品表引用；
+  `T_HealthCrystal / T_ManaCrystal` 被 `My_DT_MessageWidgetData` 引用。
+
+## 120.4 召唤的两个 bug
+
+- **远程恶魔一生成就顶着眩晕星星**：`My_BP_Demon_Ranger` 的 `Stun Debuff` 组件把
+  `bAutoActivate` 序列化成了 true。`UMy_DebuffNiagaraComponent` 的设计是
+  `bAutoActivate = false`，靠 DebuffTag 变化 Activate/Deactivate → 蓝图里取消勾选即可。
+- **`Accessed None trying to read property CallFunc_FinishSpawningActor_ReturnValue`
+  （Node: Assign On Destroyed，`My_GA_Summon`）**：
+  - 根因：`GetSpawnLocations` 用 `ECC_Visibility` 向下射线，打到了角色胶囊体本身 →
+    生成点落在角色身上 → `DontSpawnIfColliding` 生成失败返回 None → 绑定 On Destroyed 报错。
+  - C++ 修：射线通道改 `ECC_WorldStatic`、`FCollisionQueryParams(..., false, Avatar)` 忽略施法者、
+    ±800 高度探测、没命中时用施法者脚底高度兜底、空 Avatar 保护、`Reserve(NumMinions)`。
+  - 蓝图修：`Is Valid → Branch` 判空；Collision Handling Override 选第 3 项
+    `Try To Adjust Location, But Always Spawn`。
+
+## 120.5 掉落弹跳动画：C++ Tick + CurveFloat（A 方案）
+
+- **Tick vs Timeline**：Timeline 底层也是 Tick；区别是它帮你推进时间、采样曲线、
+  发 Update/Finished、播完自动停。蓝图 Event Tick 走虚拟机最慢；C++ Tick 和
+  `UTimelineComponent` 性能同量级，所以不用为了性能纠结。
+- **为什么选 C++**：掉落物要「整体一起动」（根节点 + 网格 + 光柱 + 光晕 + 检测球），
+  蓝图 Timeline 只能写某个组件的相对 Transform；而且全局开关 / 曲线想集中在一个 DA 里。
+- `My_LootAnimStyle.h`（`UMy_LootAnimStyle : UDataAsset`，挂 `GameState->LootAnimStyle`）：
+  `bEnableDropAnim` 总开关、`DropDuration = 0.85`、`DropHeightCurve` / `DropScaleCurve` /
+  `DropSpinCurve`、`IdleBobAmplitude = 2.5`、`IdleBobPeriod = 2.4`、`IdleSpinSpeed = 25`。
+- **曲线横轴是秒，不是 0~1 比例**：`GetFloatValue(T)` 直接按秒取值；改 `DropDuration`
+  必须把三条曲线的 X 关键帧按比例拉长，否则后半段浪费。
+- 兜底公式（曲线留空时）：
+  - 高度 `DefaultHeightAlpha(P)`：主弹跳 `4Q(1-Q)`（0~62%）+ 小回弹 `0.28·4Q(1-Q)`（62%~86%）；
+  - 缩放：`TanhFast` 缓动 0.6→1.0（62% 前）+ `1 + 0.12·sin(πQ)`（62% 后）；
+  - 自转：`360·P`；待机：`0.5·(1-cos)` 浮动 + 匀速慢转。
+  - UE5.2 的 `FMath` 没有 `Tanh` → 匿名命名空间 `TanhFast(X) = (e^2x - 1)/(e^2x + 1)`。
+- **整体驱动**（这一轮的关键修正）：`Tick` 里写根节点
+  `SetActorLocation(Z = FallGroundZ + Height)`、`SetActorRotation(0, Yaw, 0)`、
+  `SetActorScale3D(ScaleFactor)`；不再写 `PickupMesh->SetRelative*`。
+  之前根节点贴地、只有网格弹 → 光柱不动、物品单独弹，看着很难受。
+- **到点强制落地**：`T >= DropDuration` 进待机分支后 `Height` 只由 `IdleBobAmplitude * 0.5 *
+  (1 - cos)` 决定、`ScaleFactor = 1`，都不读曲线 → 曲线结尾没拉回 0 也不会悬空；
+  `EndYaw` 仍取曲线在 `Duration` 处的值，保证自转接得上。
+- 高度有 `FMath::Max(0.f, ...)` 夹住，曲线填负数也不会穿地。
+- 网络：`SetReplicateMovement(false)`，位置不复制，服务器/客户端各自用同一公式算；
+  `SetActorScale3D` 缩放整个 Actor，飞行段 `NearbySphere` 半径也会跟着缩到 0.6 倍，无影响。
+- 基线曲线关键帧（X 秒 / Y）：
+
+| 曲线 | 关键帧 |
+|---|---|
+| 高度 `Loot_DropHeightCurve` | (0,0) (0.22,1) (0.45,0) (0.53,0) (0.62,0.28) (0.73,0) (0.85,0)，Auto |
+| 缩放 `Loot_DropScaleCurve` | (0,0.6) (0.45,1.0) (0.62,1.12) (0.85,1.0)，Auto |
+| 自转 `Loot_DropSpinCurve` | (0,0) (0.85,360)，Linear |
+
+- 高度曲线开头 Auto 切线是平的 → 看起来像「飘起来」；想起跳感就把首帧切线拉陡或加 (0.03,0.25)。
+
+## 120.6 几个坑 / 注意点
+
+- **Rider 不显示新建的 `.h/.cpp`**：必须跑 UBT `-projectfiles` 重新生成工程文件
+  （`Intermediate/ProjectFiles/Aura.vcxproj(.filters)` 才会含新文件），再 Reload All from Disk。
+- 待机浮动用 `0.5·(1 - cos)` 而不是 `sin`：`sin` 从 0 开始先往负方向走，进待机瞬间会瞬移。
+- 高度/缩放曲线结尾要分别压到 0 / 1.0，否则进待机那一帧会跳一下（虽然被强制落地兜住）。
+- 掉落物动画逻辑全在 `My_LootPickup.cpp` 的 `StartFall` / `Tick`，`InitPickup`、光柱、
+  拾取逻辑都没动。
+
+## 120.7 一句话总结
+
+> **掉落表按「必掉池 + 进阶池 + 装备池 + 药水池」拆池，每池 1 抽就必出；图标用纯品红底 + `min(R,B)-G` 键抠图；
+> 召唤 bug 多半是射线打到自己或组件 Auto Activate；掉落动画用 C++ Tick 写根节点整体动、曲线横轴按秒、
+> 到点强制落地兜底不悬空。**

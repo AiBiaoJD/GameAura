@@ -9,6 +9,7 @@
 class UDataTable;
 class UStaticMesh;
 class UMy_LootBeamStyle;
+class UMy_LootAnimStyle;
 
 /*
  * 游戏状态（每张图一个，服务器和所有客户端都有）
@@ -54,4 +55,8 @@ public:
 	/* 掉落光柱全局样式（DA_LootBeamStyle）：五档稀有度的颜色/高度/粗细 + 地面光晕；为空时用 C++ 默认值 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Loot")
 	TObjectPtr<UMy_LootBeamStyle> LootBeamStyle;
+
+	/* 掉落物弹跳/待机动画全局样式（DA_LootAnimStyle）：总开关 + 高度/缩放/自转曲线 + 待机浮动；为空走 C++ 默认公式 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Loot")
+	TObjectPtr<UMy_LootAnimStyle> LootAnimStyle;
 };
