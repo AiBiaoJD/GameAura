@@ -444,7 +444,13 @@ void AMy_LootPickup::OnPickupSphereOverlap(UPrimitiveComponent* OverlappedCompon
 	/* 1) 进背包（服务器改，Inventory 靠属性复制同步到客户端） */
 	PlayerState->AddItem(ItemId, Count);
 
-	/* 2) 捡完销毁（拾取列表的条目由客户端 EndPlay 时移除） */
+	/* 2) 通知捡到的这个客户端：左侧「获得」提示加一行（只发给他自己） */
+	if (AMy_Aura_Controller* AuraController = Cast<AMy_Aura_Controller>(OtherPawn->GetController()))
+	{
+		AuraController->ClientNotifyItemGained(ItemId, Count);
+	}
+
+	/* 3) 捡完销毁（拾取列表的条目由客户端 EndPlay 时移除） */
 	Destroy();
 }
 

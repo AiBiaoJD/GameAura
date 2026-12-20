@@ -10,6 +10,7 @@ class UDataTable;
 class UStaticMesh;
 class UMy_LootBeamStyle;
 class UMy_LootAnimStyle;
+class UMy_LootSoundStyle;
 
 /*
  * 游戏状态（每张图一个，服务器和所有客户端都有）
@@ -59,4 +60,8 @@ public:
 	/* 掉落物弹跳/待机动画全局样式（DA_LootAnimStyle）：总开关 + 高度/缩放/自转曲线 + 待机浮动；为空走 C++ 默认公式 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Loot")
 	TObjectPtr<UMy_LootAnimStyle> LootAnimStyle;
+
+	/* 拾取音效全局样式（DA_LootSoundStyle）：捡起时客户端播 2D 音效；为空不播 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Loot")
+	TObjectPtr<UMy_LootSoundStyle> LootSoundStyle;
 };

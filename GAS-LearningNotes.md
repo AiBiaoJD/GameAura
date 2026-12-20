@@ -21893,3 +21893,154 @@ ItemId / 网格 / 缩放变化后要改显示，所以才有 OnRep。
 > **掉落表按「必掉池 + 进阶池 + 装备池 + 药水池」拆池，每池 1 抽就必出；图标用纯品红底 + `min(R,B)-G` 键抠图；
 > 召唤 bug 多半是射线打到自己或组件 Auto Activate；掉落动画用 C++ Tick 写根节点整体动、曲线横轴按秒、
 > 到点强制落地兜底不悬空。**
+# 第 121 章 获得提示 UI（Client RPC 事件链）、GameMode/GameState/GameInstance 体系与拾取音效
+
+## 121.1 这一章做了什么
+
+第 120 章把掉落物本体（光柱 / 弹跳 / 图标 / 掉落表）做完了，这一章做「捡起来之后」的反馈，顺带复习了 UE 网络对象体系：
+- 左侧「获得」提示：捡起后固定标题「获得」+ 逐行 图标 / 名称 / ×数量，连捡累加，停 3 秒整体淡出；
+- C++ 新增事件链：服务器入包 → `ClientNotifyItemGained`（Client RPC）→ `OnItemGained`（蓝图事件）；
+- 新增 `FMy_ItemGainEntry` 与共用查表 helper `FillItemDisplayInfo`；
+- 蓝图：`My_WBP_ItemGainRow` / `My_WBP_ItemGainPanel` / `MY_BP_AuraController::OnItemGained`（懒创建）；
+- 复习 GameMode / GameState / GameInstance / PlayerController / PlayerState 的端存在性与生命周期；
+- 拾取音效：新增 `UMy_LootSoundStyle`（全局 DA）+ Controller 里 `PlaySound2D`，并用 Python 合成两个 WAV 备用。
+
+## 121.2 左侧「获得」提示：为什么不能复用附近列表委托
+
+- 附近列表 `OnNearbyLootChanged(Entries)` 是「附近地上还剩什么」的**全量状态快照**：
+  走近加条目、走远 / 捡走删条目。捡起的瞬间物品 `Destroy` → `EndPlay` → `RemoveNearbyLoot`，
+  在列表里是「删掉一条」，不是「新增一条」，也分不清是谁捡的。
+- 它还是 `BlueprintImplementableEvent`，只服务于 `MY_BP_AuraController` 里的列表 UI。
+- 所以左侧「获得」是**另一条独立事件流**：语义是「一次获得事件」，和右边列表互不影响。
+- 结构选择：新建 `FMy_ItemGainEntry`（ItemId / DisplayName / Count / RarityColor / Icon，不带 Distance）
+  而不是复用 `FMy_NearbyLootEntry`：前者是「事件」，后者是「世界状态」；以后两条 UI 各自加字段
+  （列表加「能否拾取」、获得加「来源」）不会互相污染，蓝图里两个事件参数类型不同也不容易接错。
+  重复的「查物品表填名字 / 颜色 / 图标」抽成 `AMy_Aura_Controller::FillItemDisplayInfo`，两处共用。
+
+## 121.3 事件链：服务器 → Client RPC → Controller 蓝图事件
+
+链路（只有服务器能判定「捡到」，客户端本地没有这个事件）：
+
+1. `AMy_LootPickup::OnPickupSphereOverlap`（服务器，`!HasAuthority()` 直接 return）：
+   `PlayerState->AddItem(ItemId, Count)` 成功后，`OtherPawn->GetController()` 拿到该玩家的 Controller，
+   调 `AuraController->ClientNotifyItemGained(ItemId, Count)`，再 `Destroy()`。
+2. `AMy_Aura_Controller::ClientNotifyItemGained_Implementation`（客户端执行）：
+   填 `FMy_ItemGainEntry`（`FillItemDisplayInfo`）→ 播拾取音效 → `OnItemGained(Entry)`。
+3. `OnItemGained` 是 `BlueprintImplementableEvent`：`MY_BP_AuraController` 里实现，
+   懒创建 `My_WBP_ItemGainPanel` → `AddItem(Entry)`。
+
+关键声明（`My_Aura_Controller.h`）：
+- `UFUNCTION(Client, Reliable) void ClientNotifyItemGained(FName ItemId, int32 Count);`
+- `UFUNCTION(BlueprintImplementableEvent) void OnItemGained(const FMy_ItemGainEntry& Entry);`
+
+## 121.4 为什么附近列表本地直调、获得提示必须 Client RPC
+
+- **附近列表**：`NearbySphere` 的 Overlap 在服务器和每个客户端**都会触发**；回调里用
+  `AuraController->IsLocalController()` 过滤，客户端上本地角色的 Controller 就是本地 Controller，
+  所以本地直接 `AddNearbyLoot`。数据也在本地：掉落物 Actor 已复制、`ItemId/Count` 已复制、
+  物品表挂在 GameState 客户端也能查。→ 纯本地计算，零 RPC。
+- **获得提示**：`OnPickupSphereOverlap` 第一行 `if (!HasAuthority() || bPickedUp || ...) return;`，
+  只有服务器执行入包和 Destroy；客户端 Overlap 直接被挡掉，本地没有「捡到」这个事件。
+  而且客户端不该自己判断（`bPickedUp` 防重、`PickupDelay`、是否真的入包都是权威逻辑）。
+- RPC 方向语义：
+  - `Server` RPC：客户端调 → 服务器执行；
+  - `Client` RPC：**服务器调 → 该 Actor 的拥有者客户端执行**（PlayerController 的 owner 就是对应玩家连接）；
+  - `NetMulticast`：服务器调 → 所有客户端都执行（广播）。
+- Listen Server 主机自己捡：主机自己的 Controller 是本地 Controller，`Client` RPC 本地直接执行 `_Implementation`，
+  不走网络，所以不用写特殊分支；远程客户端捡时服务器上不会执行 `_Implementation`，所以不会串屏。
+
+## 121.5 蓝图实现（UI 侧）
+
+- `My_WBP_ItemGainRow`（根 HorizontalBox）：
+  `SizeBox(32×32) → IconImage`、`NameText`（Slot：Size=Fill、Horizontal=Fill、Vertical=Center、Padding Right 6）、
+  `XText`（`×`）、`CountText`；函数 `SetData(Entry: My_ItemGainEntry)`：
+  `SetBrushFromTexture(Icon, false)`、`SetText(DisplayName)`、`SetColorAndOpacity(RarityColor)`、`SetText(Count)`。
+- `My_WBP_ItemGainPanel`：
+  - 根 Canvas → `PanelRoot`（Border）：Anchor Min/Max 都 `(0, 0.58)`（单点锚在左侧中下）、
+    Alignment `(0, 0)`、Position X=40、勾 Size To Content；Brush Color 半透明黑 `0,0,0,0.35`；
+    Border 的 Padding 在 `Appearance → Content → Padding`（不是 Slot）。
+  - `PanelRoot` → VerticalBox → 标题 Text「获得」（固定控件，不随行重建）+ `RowsBox`（VerticalBox）。
+  - 变量：`RowClass`（`WBP_ItemGainRow` Class）、`FadeOutDelay=3.0`、`MaxRows=6`、
+    `FadeOutTimer`（Timer Handle）、`bFadingOut`（bool）。
+  - `FadeOutAnim`：`PanelRoot` 的 Render Opacity 轨道，0s=1.0 → 0.5s=0.0。
+  - `AddItem(Entry)`：
+    1. `IsAnimationPlaying(FadeOutAnim)` → true：`SET bFadingOut=false` → `StopAnimation`；
+    2. `PanelRoot → SetRenderOpacity(1.0)`；`Self → SetVisibility(Visible)`；
+    3. `CreateWidget(RowClass, GetOwningPlayer())` → `Cast to WBP_ItemGainRow` → `SetData(Entry)` →
+       `RowsBox → AddChild`；子项数 > `MaxRows` 时 `GetChildAt(0) → RemoveFromParent`；
+    4. `Clear and Invalidate Timer by Handle(FadeOutTimer)` →
+       `Set Timer by Event(Event=OnFadeOutTimeout, Time=FadeOutDelay, Looping=false)` → `SET FadeOutTimer`。
+  - `OnFadeOutTimeout`：`SET bFadingOut=true` → `Play Animation(FadeOutAnim)`。
+  - Override `OnAnimationFinished(Animation)`：`Animation == FadeOutAnim AND bFadingOut` → true：
+    `SET bFadingOut=false` → `Self → SetVisibility(Collapsed)` → `RowsBox → ClearChildren`。
+  - `Event Construct` → `Set Visibility(Collapsed)`（初始隐藏）。
+- `MY_BP_AuraController`：变量 `ItemGainPanel`（`WBP_ItemGainPanel`）；
+  `Event OnItemGained(Entry)` → `Is Valid(ItemGainPanel)`：
+  false 则 `CreateWidget(WBP_ItemGainPanel, Self) → AddToViewport(ZOrder=0) → SET ItemGainPanel`；
+  汇合后 `ItemGainPanel → AddItem(Entry)`。
+
+为什么懒创建而不是 BeginPlay：获得提示要「同一个实例」持续加行，但平时不显示；
+懒创建少一个 BeginPlay 节点，且 `OnItemGained` 只在本地客户端执行（Client RPC），
+**不需要 `IsLocalController` 判断**。掉落列表用 BeginPlay 是因为它常驻、回调里直接 `SetEntries` 没判空；
+死亡 UI 是一次性弹窗，所以每次事件新建。
+
+## 121.6 蓝图几个坑
+
+- `Set Timer by Event` 的红色 `Event` 引脚**不能直接选已有的自定义事件**：
+  右键 → `Create Event` 会生成一个 `Create Event` 节点（Object=self、Function 下拉 `Select Function...`），
+  在下拉里选已有的 `OnFadeOutTimeout` 即可。
+- `Set Timer by Event` 每次返回**新句柄**，不会自动清旧定时器 → 必须先
+  `Clear and Invalidate Timer by Handle(FadeOutTimer)` 再设，并且顺序不能反（Clear 在 Set 后面会把刚设的清掉，
+  表现就是「3 秒后不消失」）。
+- `StopAnimation` 也会触发 `OnAnimationFinished` → 用 `bFadingOut` 标志区分「正常播完」和「被打断」，
+  否则淡出到一半再捡会被清空行。
+- 待机浮动 / 淡出用 `Render Opacity` 动画时，轨道加在 `PanelRoot`（Border）上，不要加在 Canvas 上。
+- 锚点定位：Anchor 决定「锚在屏幕哪个相对位置」，Position 是偏移，Alignment 决定哪个角对齐锚点；
+  `Anchor (0,0.58) + Alignment (0,0)` = 面板左上角在屏幕左侧 58% 高度处向下长。
+- `Border` 上色用 `Brush Color`（`Brush` 是画刷资源本身，不用动）；Border 的 `Padding` 在 `Appearance → Content`。
+
+## 121.7 GameMode / GameState / GameInstance 体系复习
+
+| 类 | 服务器 | 客户端 | 生命周期 | 放什么 |
+|---|---|---|---|---|
+| `UGameInstance` | 有（一份） | 有（一份，不复制） | 进程启动 → 退出，跨地图 | 跨图数据：登录/选角、设置、存档入口 |
+| `UWorld` | 有 | 有 | 每张图一份，切图重建 | 装所有 Actor |
+| `AGameModeBase` | **有** | **没有** | 跟 World | 服务器规则：出生、重生、胜负、掉落表 |
+| `AGameSession` | 有 | 没有 | 跟 World | 登录 / 匹配 / 踢人 |
+| `AGameStateBase` | 有（复制源） | 有（复制） | 跟 World | 全局状态 + 客户端要读的配置；`PlayerArray` |
+| `APlayerController` | 每个玩家一个 | **仅本地自己** | 登录 → 退出（重生不换） | 输入、RPC、UI / 相机管理 |
+| `APlayerState` | 每个玩家一个 | 全部（复制） | 登录 → 退出（重生不换） | 玩家数据：等级、背包、ASC |
+| `APawn / ACharacter` | 所有角色 | 所有（复制） | 重生重建 | 移动、碰撞、外观、动画 |
+| `AHUD / UUserWidget` | 不该创建 / 主机本地 | 本地 | 跟 PC / 按需 | 本地表现 |
+| `ULocalPlayer` | Dedicated 没有 | 每个本地玩家一个 | 进程级（GameInstance 下） | 本地玩家入口 |
+
+- 四种模式：Standalone 单机（只有服务器世界 + 本地玩家）、Listen Server（一个进程 = 服务器世界 + 主机本地客户端世界）、
+  Dedicated Server（纯服务器，没有 LocalPlayer / HUD）、Client（没有 GameMode）。
+- 这就是「客户端要读的配置必须放 GameState」的原因：远程客户端上没有 GameMode 实例；
+  单机和主机自己跑时看不出来，一连客户端就露馅。
+- 你项目现状：`LootTable` 在 GameMode（只有服务器 `RollLoot` 用）；`ItemTable` / `LootBeamStyle` /
+  `LootAnimStyle` / `LootSoundStyle` 在 GameState（客户端表现要读）。
+  想把配置统一到一处，可以把 `LootTable` 也挪到 GameState（改 4 处），GameMode 只留纯规则。
+
+## 121.8 拾取音效：全局 DA + 程序合成 WAV
+
+- 新增 `UMy_LootSoundStyle`（`My_AbilitySystem/Data/My_LootSoundStyle.h`）：
+  `bEnablePickupSound` 总开关、`PickupSound`（`USoundBase`）、`PickupVolume`、`PickupPitchMin/Max`（0.95~1.05 随机音高）。
+- `My_GameState.h` 加 `LootSoundStyle`（BP_MyGameState 类默认值里配一次）；
+  `AMy_Aura_Controller::ClientNotifyItemGained_Implementation` 里读它并
+  `UGameplayStatics::PlaySound2D(this, Sound, Volume, Pitch)` —— 客户端本地 2D 音效，只给捡到的人听，
+  主机自己捡也在本地执行；DA 为空或没配音效就静默。
+- 项目原有 `Content/Assets/Sounds` 只有药水类（Potion 的 Spawn / Consume / HitGround，带玻璃瓶感）
+  和 UI 类（ButtonClick / Hover / Cancel / Unlock_Skills），没有材料拾取音。
+- 用 Python 标准库 `wave` 合成两个 WAV（放 `D:/UE5 Project/Aura_Sounds/`，仓库外）：
+  - `SW_Pickup_Chime.wav`：0.42s，E6 1318.5Hz + 五度 + 八度泛音，指数衰减 + 6ms 噪声 click，清脆「叮」；
+  - `SW_Pickup_Pop.wav`：0.22s，520→1150Hz 快速上滑 + 短衰减，短促「啵」。
+  用户选 Pop 导入 `Content/Assets/Sounds/Loot/` 配到 `DA_LootSoundStyle → PickupSound`。
+- 以后要按稀有度分音效：DA 加按稀有度映射（或物品表加 `PickupSound` 字段），C++ 按 `Rarity` 选即可。
+
+## 121.9 一句话总结
+
+> **「附近列表」是本地状态快照（两端各自算、本地直调），「获得提示」是服务器权威事件（只有服务器能判定，必须 Client RPC 发给拥有者）；
+> Client RPC 只能服务器调、只在拥有者客户端执行，Listen Server 主机自己捡是本地直接执行；
+> UI 常驻面板用懒创建 + 一个 Timer 重置计时 + `bFadingOut` 标志防 StopAnimation 误触发；
+> 客户端要读的全局配置放 GameState，GameMode 只在服务器存在；音效用 `PlaySound2D` 在客户端本地播。**

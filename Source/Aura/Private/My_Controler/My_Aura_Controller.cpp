@@ -18,7 +18,11 @@
 #include "My_UI/Widget/My_DamageTextComponent.h"
 #include "My_EffectActor/My_LootPickup.h"
 #include "My_AbilitySystem/Data/My_LootTable.h"
+#include "My_AbilitySystem/Data/My_LootSoundStyle.h"
 #include "My_AbilitySystem/My_AuraAbilitySystemLibrary.h"
+#include "My_GameMode/My_GameState.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "Engine/DataTable.h"
 #include "Engine/Texture2D.h"
 
@@ -105,6 +109,47 @@ void AMy_Aura_Controller::ClientShowDeathUI_Implementation(float Duration)
 	OnDeathUI(Duration);
 }
 
+void AMy_Aura_Controller::ClientNotifyItemGained_Implementation(FName ItemId, int32 Count)
+{
+	FMy_ItemGainEntry Entry;
+	Entry.ItemId = ItemId;
+	Entry.Count = Count;
+	FillItemDisplayInfo(ItemId, Entry.DisplayName, Entry.RarityColor, Entry.Icon);
+
+	/* 捡起音效：客户端本地播 2D 音效，只有捡到的人听到；样式为空 / 没配音效就静默 */
+	if (const AMy_GameState* GameState = GetWorld() ? GetWorld()->GetGameState<AMy_GameState>() : nullptr)
+	{
+		if (const UMy_LootSoundStyle* SoundStyle = GameState->LootSoundStyle.Get())
+		{
+			if (SoundStyle->bEnablePickupSound && SoundStyle->PickupSound != nullptr)
+			{
+				const float PitchMin = FMath::Min(SoundStyle->PickupPitchMin, SoundStyle->PickupPitchMax);
+				const float PitchMax = FMath::Max(SoundStyle->PickupPitchMin, SoundStyle->PickupPitchMax);
+				UGameplayStatics::PlaySound2D(this, SoundStyle->PickupSound, SoundStyle->PickupVolume, FMath::FRandRange(PitchMin, PitchMax));
+			}
+		}
+	}
+
+	OnItemGained(Entry);
+}
+
+void AMy_Aura_Controller::FillItemDisplayInfo(FName ItemId, FText& OutDisplayName, FLinearColor& OutRarityColor, TObjectPtr<UTexture2D>& OutIcon) const
+{
+	/* 物品表挂在 GameState 上（客户端也能读到）；查不到行时兜底显示 ItemId */
+	UDataTable* ItemTable = UMy_AuraAbilitySystemLibrary::GetItemTable(this);
+	const FMy_ItemRow* Row = ItemTable ? ItemTable->FindRow<FMy_ItemRow>(ItemId, TEXT("AMy_Aura_Controller::FillItemDisplayInfo")) : nullptr;
+	if (Row != nullptr)
+	{
+		OutDisplayName = Row->DisplayName;
+		OutRarityColor = GetItemRarityColor(Row->Rarity);
+		OutIcon = Row->Icon.LoadSynchronous();
+	}
+	if (OutDisplayName.IsEmpty())
+	{
+		OutDisplayName = FText::FromName(ItemId);
+	}
+}
+
 void AMy_Aura_Controller::AddNearbyLoot(AMy_LootPickup* Pickup)
 {
 	if (Pickup == nullptr) return;
@@ -135,7 +180,6 @@ void AMy_Aura_Controller::RefreshNearbyLoot()
 	});
 
 	const APawn* MyPawn = GetPawn();
-	UDataTable* ItemTable = UMy_AuraAbilitySystemLibrary::GetItemTable(this);
 
 	TArray<FMy_NearbyLootEntry> Entries;
 	Entries.Reserve(NearbyLootActors.Num());
@@ -153,18 +197,7 @@ void AMy_Aura_Controller::RefreshNearbyLoot()
 		Entry.Count = Pickup->GetCount();
 		Entry.Distance = MyPawn ? FVector::Dist(MyPawn->GetActorLocation(), Pickup->GetActorLocation()) : 0.f;
 
-		/* 物品表挂在 GameState 上（客户端也能读到）；查不到行时下面兜底显示 ItemId */
-		const FMy_ItemRow* Row = ItemTable ? ItemTable->FindRow<FMy_ItemRow>(Entry.ItemId, TEXT("AMy_Aura_Controller::RefreshNearbyLoot")) : nullptr;
-		if (Row != nullptr)
-		{
-			Entry.DisplayName = Row->DisplayName;
-			Entry.RarityColor = GetItemRarityColor(Row->Rarity);
-			Entry.Icon = Row->Icon.LoadSynchronous();
-		}
-		if (Entry.DisplayName.IsEmpty())
-		{
-			Entry.DisplayName = FText::FromName(Entry.ItemId);
-		}
+		FillItemDisplayInfo(Entry.ItemId, Entry.DisplayName, Entry.RarityColor, Entry.Icon);
 	}
 
 	/* 离得近的排前面 */

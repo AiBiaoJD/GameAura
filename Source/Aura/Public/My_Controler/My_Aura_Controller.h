@@ -50,6 +50,31 @@ struct FMy_NearbyLootEntry
 };
 
 /*
+ * 捡到物品时推给 UI 的一条（左侧「获得」提示用）
+ * 和 FMy_NearbyLootEntry 字段一样但不带 Distance：附近列表是「世界状态快照」，这个是「一次获得事件」
+ */
+USTRUCT(BlueprintType)
+struct FMy_ItemGainEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "My_Loot")
+	FName ItemId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "My_Loot")
+	FText DisplayName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "My_Loot")
+	int32 Count = 1;
+
+	UPROPERTY(BlueprintReadOnly, Category = "My_Loot")
+	FLinearColor RarityColor = FLinearColor::White;
+
+	UPROPERTY(BlueprintReadOnly, Category = "My_Loot")
+	TObjectPtr<UTexture2D> Icon = nullptr;
+};
+
+/*
  * 玩家控制器
  *
  * 这个类目前承担 7 块职责，代码里按下面的分块注释找对应位置：
@@ -78,6 +103,10 @@ public:
 	/* 死亡提示：Client RPC 只在拥有者客户端执行（主机自己就是本机），不会发给别人 */
 	UFUNCTION(Client, Reliable)
 	void ClientShowDeathUI(float Duration);
+
+	/* 捡到物品：服务器入包成功后调用，只通知捡到的那个客户端（左侧「获得」提示） */
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyItemGained(FName ItemId, int32 Count);
 
 	/* ==================== 7. 附近拾取列表（由 AMy_LootPickup 的 NearbySphere 触发） ==================== */
 
@@ -111,6 +140,10 @@ protected:
 	/* 蓝图实现：附近拾取列表变了（走近 / 捡走 / 走远），按 Entries 重建列表 UI */
 	UFUNCTION(BlueprintImplementableEvent, Category = "My_Loot")
 	void OnNearbyLootChanged(const TArray<FMy_NearbyLootEntry>& Entries);
+
+	/* 蓝图实现：本地玩家捡到了物品（左侧「获得」提示加一行） */
+	UFUNCTION(BlueprintImplementableEvent, Category = "My_Loot")
+	void OnItemGained(const FMy_ItemGainEntry& Entry);
 
 private:
 	/* ==================== 1. 玩家输入（Enhanced Input） ====================
@@ -225,4 +258,7 @@ private:
 	 */
 	UPROPERTY()
 	TArray<TWeakObjectPtr<AMy_LootPickup>> NearbyLootActors;
+
+	/* 查物品表把一条展示条目的名字 / 稀有度色 / 图标填好（附近列表与获得提示共用） */
+	void FillItemDisplayInfo(FName ItemId, FText& OutDisplayName, FLinearColor& OutRarityColor, TObjectPtr<UTexture2D>& OutIcon) const;
 };
