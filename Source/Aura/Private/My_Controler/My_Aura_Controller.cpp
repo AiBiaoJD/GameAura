@@ -334,8 +334,6 @@ void AMy_Aura_Controller::SetupInputComponent()
 
 	//处理input Action,将设备输入绑定到input Action,在设备输入调用函数Move
 	AuraInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AMy_Aura_Controller::Move);
-	AuraInputComponent->BindAction(ShiftAction, ETriggerEvent::Started, this, &AMy_Aura_Controller::ShiftPressed);
-	AuraInputComponent->BindAction(ShiftAction, ETriggerEvent::Completed, this, &AMy_Aura_Controller::ShiftRelease);
 	AuraInputComponent->BindAbilityAction(InputConfig, this, &ThisClass::AbilityInputTagPressed, &ThisClass::AbilityInputTagReleased, &ThisClass::AbilityInputTagHeld);
 }
 
@@ -364,17 +362,25 @@ void AMy_Aura_Controller::Move(const FInputActionValue& InputActionValue)
 }
 
 
+bool AMy_Aura_Controller::IsLMBInput(const FGameplayTag& InputTag) const
+{
+	return InputTag.MatchesTagExact(FMy_AuraGameplayTags::GetInstance().My_InputTag_LMB);
+}
+
 void AMy_Aura_Controller::AbilityInputTagPressed(FGameplayTag InputTag)
 {
 	if (GetAuraASC() && GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_Player_Block_InputPressed))
 	{
 		return;
 	}
-	if (InputTag.MatchesTagExact(FMy_AuraGameplayTags::GetInstance().My_InputTag_LMB))
+
+	/* 左键按下时记下鼠标是否指着敌人，Held / Released 靠它决定走技能还是点击移动 */
+	if (IsLMBInput(InputTag))
 	{
-		bTargeting = ThisActor ? true : false; // 废弃：改为LMB统一攻击
+		bTargeting = ThisActor != nullptr;
 		bAutoRunning = false;
 	}
+
 	if (GetAuraASC()) GetAuraASC()->AbilityInputTagPressed(InputTag);
 }
 
@@ -386,31 +392,20 @@ void AMy_Aura_Controller::AbilityInputTagHeld(FGameplayTag InputTag)
 		return;
 	}
 
-	// 不是左键点击
-	if (!InputTag.MatchesTagExact(FMy_AuraGameplayTags::GetInstance().My_InputTag_LMB))
-	{
-		if (GetAuraASC()) GetAuraASC()->AbilityInputTagHeld(InputTag);
-		return;
-	}
-
-	// if (GetAuraASC()) GetAuraASC()->AbilityInputTagHeld(InputTag); // 【测试注释：恢复点击移动】
-
-	// 左键点击敌人,激活相应Ability 【废弃：改为LMB统一攻击，不再区分敌人/地面】
-	if (bTargeting || bShiftKeyDown)
-	{
-		if (GetAuraASC()) GetAuraASC()->AbilityInputTagHeld(InputTag);
-	}
-	// 左键长按地面,进行移动
-	else
+	/* 左键点地：朝光标方向走；其余情况（其他键 / 左键指着敌人）一律转发给技能 */
+	if (IsLMBInput(InputTag) && !bTargeting)
 	{
 		FollowTime += GetWorld()->GetDeltaSeconds();
 		if (CursorHit.bBlockingHit) CachedDestination = CursorHit.Location;
 		if (APawn* ControlledPawn = GetPawn())
 		{
-			FVector Direction = (CachedDestination - ControlledPawn->GetActorLocation()).GetSafeNormal();
+			const FVector Direction = (CachedDestination - ControlledPawn->GetActorLocation()).GetSafeNormal();
 			ControlledPawn->AddMovementInput(Direction);
 		}
+		return;
 	}
+
+	if (GetAuraASC()) GetAuraASC()->AbilityInputTagHeld(InputTag);
 }
 
 void AMy_Aura_Controller::AbilityInputTagReleased(FGameplayTag InputTag)
@@ -419,65 +414,66 @@ void AMy_Aura_Controller::AbilityInputTagReleased(FGameplayTag InputTag)
 	{
 		return;
 	}
-	// 不是左键点击
-	if (!InputTag.MatchesTagExact(FMy_AuraGameplayTags::GetInstance().My_InputTag_LMB))
-	{
-		if (GetAuraASC()) GetAuraASC()->AbilityInputTagReleased(InputTag);
-		return;
-	}
 
-	// 左键松手不是点击敌人,也不是按Shift — 点击移动寻路 【废弃：改为LMB统一攻击】
-	if (!bTargeting && !bShiftKeyDown)
+	/* 左键点地松手：短按寻路；其余情况一律转发给技能（释放输入） */
+	if (IsLMBInput(InputTag) && !bTargeting)
 	{
-		const APawn* ControlledPawn = GetPawn();
-		if (FollowTime <= ShortPressThreshold && ControlledPawn)
+		if (FollowTime <= ShortPressThreshold)
 		{
-			/* 点的是可交互物体时，改用物体自己指定的落脚点，而不是射线打中的表面点。
-			 * 存档点 / 传送门在接口里给了箭头位置；敌人没实现，返回 false，仍按命中点走 */
-			if (ThisHighlightActor)
-			{
-				FVector MoveToLocation;
-				if (ThisHighlightActor->GetMoveToLocation(MoveToLocation))
-				{
-					CachedDestination = MoveToLocation;
-				}
-			}
-
-			// 获取导航系统
-			UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
-			if (!NavSystem) return;
-
-			// 查找路径
-			if (UNavigationPath* NavigationPath = UNavigationSystemV1::FindPathToLocationSynchronously(this, ControlledPawn->GetActorLocation(), CachedDestination))
-			{
-				// 清除旧的 Spline 点
-				Spline->ClearSplinePoints();
-
-				// 遍历路径点并添加到 Spline
-				for (const FVector& PathLoc : NavigationPath->PathPoints)
-				{
-					Spline->AddSplinePoint(PathLoc, ESplineCoordinateSpace::World);
-					//DrawDebugSphere(GetWorld(), PathLoc, 8.f, 8.f, FColor::Blue, false, 1.0f); // 绘制路径点
-				}
-
-				// 更新目标点为路径的最后一个点
-				if (NavigationPath->PathPoints.Num() > 0)
-				{
-					CachedDestination = NavigationPath->PathPoints[NavigationPath->PathPoints.Num() - 1];
-				}
-				bAutoRunning = true;
-			}
-			if (GetAuraASC() && !GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_Player_Block_InputPressed))
-			{
-				UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ClickedNiagaraSystem, CachedDestination);
-			}
+			HandleClickToMove();
 		}
 		FollowTime = 0.0f;
 		bTargeting = false;
+		return;
 	}
-	else
+
+	if (GetAuraASC()) GetAuraASC()->AbilityInputTagReleased(InputTag);
+}
+
+void AMy_Aura_Controller::HandleClickToMove()
+{
+	const APawn* ControlledPawn = GetPawn();
+	if (ControlledPawn == nullptr) return;
+
+	/* 点的是可交互物体时，改用物体自己指定的落脚点，而不是射线打中的表面点。
+	 * 存档点 / 传送门在接口里给了箭头位置；敌人没实现，返回 false，仍按命中点走 */
+	if (ThisHighlightActor)
 	{
-		if (GetAuraASC()) GetAuraASC()->AbilityInputTagReleased(InputTag);
+		FVector MoveToLocation;
+		if (ThisHighlightActor->GetMoveToLocation(MoveToLocation))
+		{
+			CachedDestination = MoveToLocation;
+		}
+	}
+
+	// 获取导航系统
+	UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!NavSystem) return;
+
+	// 查找路径
+	UNavigationPath* NavigationPath = UNavigationSystemV1::FindPathToLocationSynchronously(this, ControlledPawn->GetActorLocation(), CachedDestination);
+	if (NavigationPath == nullptr) return;
+
+	// 清除旧的 Spline 点
+	Spline->ClearSplinePoints();
+
+	// 遍历路径点并添加到 Spline
+	for (const FVector& PathLoc : NavigationPath->PathPoints)
+	{
+		Spline->AddSplinePoint(PathLoc, ESplineCoordinateSpace::World);
+		//DrawDebugSphere(GetWorld(), PathLoc, 8.f, 8.f, FColor::Blue, false, 1.0f); // 绘制路径点
+	}
+
+	// 更新目标点为路径的最后一个点
+	if (NavigationPath->PathPoints.Num() > 0)
+	{
+		CachedDestination = NavigationPath->PathPoints[NavigationPath->PathPoints.Num() - 1];
+	}
+	bAutoRunning = true;
+
+	if (GetAuraASC() && !GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_Player_Block_InputPressed))
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ClickedNiagaraSystem, CachedDestination);
 	}
 }
 

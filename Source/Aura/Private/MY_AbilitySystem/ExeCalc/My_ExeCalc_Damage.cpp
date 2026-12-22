@@ -4,6 +4,7 @@
 #include "Aura/Public/My_AbilitySystem/ExeCalc/My_ExeCalc_Damage.h"
 
 #include "AbilitySystemComponent.h"
+#include "Abilities/GameplayAbilityTypes.h"
 #include "My_AuraGamePlayTags_Singleton.h"
 #include "Aura/Public/My_AbilitySystem/My_AuraAttributeSet.h"
 #include <Aura/Public/My_AbilitySystem/Data/My_CharacterClassInfo.h>
@@ -155,7 +156,7 @@ void UMy_ExeCalc_Damage::Execute_Implementation(const FGameplayEffectCustomExecu
 {
 	// 获取源和目标的能力系统组件及对应的Avatar Actor
 	const UAbilitySystemComponent* SourceASC = ExecutionParams.GetSourceAbilitySystemComponent();
-	const UAbilitySystemComponent* TargetASC = ExecutionParams.GetTargetAbilitySystemComponent();
+	UAbilitySystemComponent* TargetASC = ExecutionParams.GetTargetAbilitySystemComponent();
 	AActor* SourceAvatar = SourceASC ? SourceASC->GetAvatarActor() : nullptr;
 	AActor* TargetAvatar = TargetASC ? TargetASC->GetAvatarActor() : nullptr;
 
@@ -170,6 +171,31 @@ void UMy_ExeCalc_Damage::Execute_Implementation(const FGameplayEffectCustomExecu
 	 */
 	if (SourceASC == nullptr || TargetASC == nullptr || SourceAvatar == nullptr || TargetAvatar == nullptr)
 	{
+		return;
+	}
+
+	/*
+	 * i-frame：闪避 Active 段挂的 My_State.Invulnerable 还在，这次攻击整个落空。
+	 * 直接返回、不输出 IncomingDamage —— PostGameplayEffectExecute 不会被调，
+	 * 不扣血、不出受击、不飘伤害数字，连 Debuff 判定也不走。
+	 * 放在这里（而不是最后把 Damage 改成 0）是因为后面还有 Debuff 掷骰和径向伤害回调，
+	 * 早退才能保证"这一下完全没打中"。
+	 */
+	if (TargetASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Invulnerable))
+	{
+		/*
+		 * 完美闪避：无敌帧 + 闪避中 = 闪避的无敌帧吃掉了一次本来会命中的伤害。
+		 * 给目标 ASC 发一个 GameplayEvent，闪避 GA 收到后播"完美闪避"特效（蓝色拖尾）。
+		 * 放在 return 之前：伤害照样整个落空，只是额外通知一下闪避技能
+		 */
+		if (TargetASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Dodging))
+		{
+			FGameplayEventData Payload;
+			Payload.EventTag = FMy_AuraGameplayTags::GetInstance().My_Event_PerfectDodge;
+			Payload.Instigator = SourceAvatar;
+			Payload.Target = TargetAvatar;
+			TargetASC->HandleGameplayEvent(Payload.EventTag, &Payload);
+		}
 		return;
 	}
 

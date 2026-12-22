@@ -33,10 +33,14 @@ void UMy_AuraWidgetController::BroadcastAbilityInfo()
 		if (AbilityTag.IsValid())
 		{
 			check(AbilityDA);
-			FMy_AuraAbilityInfo info = AbilityDA->FindAbilityInfoFromTag(AbilityTag);
-			info.InputTag = GetAuraASC()->GetInputTagFromAbilitySpec(AbilitySpec);
-			info.StatusTag = GetAuraASC()->GetStatusTagFromAbilitySpec(AbilitySpec);
-			OnAbilityInfo.Broadcast(info);
+			// 技能树外、AbilityInfo 里没配行的能力（闪避这类）也跳过，别让 FindAbilityInfoFromTag 刷 Error
+			FMy_AuraAbilityInfo info;
+			if (AbilityDA->TryFindAbilityInfoFromTag(AbilityTag, info))
+			{
+				info.InputTag = GetAuraASC()->GetInputTagFromAbilitySpec(AbilitySpec);
+				info.StatusTag = GetAuraASC()->GetStatusTagFromAbilitySpec(AbilitySpec);
+				OnAbilityInfo.Broadcast(info);
+			}
 		}
 	});
 

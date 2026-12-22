@@ -172,6 +172,12 @@ void AMyCharacter_Base::MulticastHandleDeath_Implementation(const FVector& Death
 
 	bDead = true;
 	OnDeath.Broadcast(this);
+
+	// 死亡状态标签（NetMulticast：服务器和客户端各挂各的 Loose Tag），闪避等能力的 ActivationBlockedTags 读它
+	if (AbilitySystemComponent)
+	{
+		AbilitySystemComponent->AddLooseGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Dead);
+	}
 }
 
 void AMyCharacter_Base::Dissolve()

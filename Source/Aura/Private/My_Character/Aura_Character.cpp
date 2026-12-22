@@ -119,6 +119,9 @@ void AAura_Character::My_InitAbilityActorInfo()
 	AbilitySystemComponent = AuraPlayerState->GetAbilitySystemComponent();
 	AttributeSet = AuraPlayerState->GetAttributeSet();
 
+	// 重生 / 首次 Possess：清掉上一世死亡时挂的 My_State.Dead，否则闪避的 ActivationBlockedTags 会一直把它挡住
+	AbilitySystemComponent->RemoveLooseGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Dead);
+
 	AbilitySystemComponent->RegisterGameplayTagEvent(FMy_AuraGameplayTags::GetInstance().My_Debuff_Stun, EGameplayTagEventType::NewOrRemoved).AddUObject(this, &AAura_Character::StunTagChanged);
 	AbilitySystemComponent->RegisterGameplayTagEvent(FMy_AuraGameplayTags::GetInstance().My_Debuff_Burn, EGameplayTagEventType::NewOrRemoved).AddUObject(this, &AAura_Character::BurnTagChanged);
 
@@ -256,11 +259,16 @@ void AAura_Character::RestoreAbilities()
 	if (SaveData && !SaveData->bFirstTimeLoadIn && SaveData->SavedAbilities.Num() > 0)
 	{
 		AuraASC->AddCharacterAbilitiesFromSaveData(SaveData->SavedAbilities, StartupPassiveAbility);
-		return;
+	}
+	else
+	{
+		// 新游戏 / 客户端玩家：开局主动技能 + 开局被动一起给
+		AddCharacterAbilities();
 	}
 
-	// 新游戏 / 客户端玩家：开局主动技能 + 开局被动一起给
-	AddCharacterAbilities();
+	/* 技能树外的常驻主动能力（闪避这类）不在 AbilityInfo 里、不进存档，
+	 * 读档路径不会从 SavedAbilities 恢复，这里按类去重补发一次 */
+	AuraASC->AddAlwaysGivenActives(StartupAbility);
 }
 
 void AAura_Character::SaveProgress_Implementation(const FName& CheckpointTag)

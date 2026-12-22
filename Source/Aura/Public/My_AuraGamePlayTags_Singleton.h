@@ -43,7 +43,7 @@ public:
 
 	// 元属性（不直接参与战斗计算）
 	FGameplayTag My_Attribute_Meta_IncomingXP;
-	
+
 	// ===== 二、输入 Input =====
 
 	// 主动技能槽位
@@ -58,6 +58,9 @@ public:
 	// 被动技能槽位
 	FGameplayTag My_InputTag_Passive_1;
 	FGameplayTag My_InputTag_Passive_2;
+
+	// 闪避（技能树外的常驻能力，不占主动技能槽）
+	FGameplayTag My_InputTag_Dodge;
 
 
 	// ===== 三、伤害与减益 Damage / Debuff =====
@@ -85,7 +88,7 @@ public:
 
 	// GE 授予的标签
 	FGameplayTag My_EffectGranted_HitReact;
-	
+
 	// ===== 四、技能标识 Ability =====
 	// 这一层回答「是哪个技能」：写进 GA 的 AbilityTags，也是技能树的 AbilityTag
 
@@ -104,9 +107,10 @@ public:
 
 	// ---- 4.2 技能树外：通用能力，不进技能树、不占玩家技能槽 ----
 
-	FGameplayTag My_Abilities_Attack;    // 近战普攻，绑 LMB
-	FGameplayTag My_Abilities_Summon;    // 敌人召唤
-	FGameplayTag My_Abilities_HitReact;  // 受击，暂时没使用
+	FGameplayTag My_Abilities_Attack; // 目前是敌人在用（MeleeAttack / RangerAttack）；玩家近战普攻预留（以后绑 LMB）
+	FGameplayTag My_Abilities_Summon; // 敌人召唤
+	FGameplayTag My_Abilities_HitReact; // 受击，暂时没使用
+	FGameplayTag My_Abilities_Dodge; // 闪避，绑 My_InputTag.Dodge
 
 	// ---- 4.3 空技能哨兵 ----
 	// 表示"这个槽位没有技能"，等价于 AbilityTag 的 nullptr。
@@ -130,13 +134,14 @@ public:
 	// None 比的是"是哪个技能"，Type_None 比的是"是哪类技能"。当前项目尚未使用。
 	FGameplayTag My_Abilities_Type_None;
 
-	
+
 	// ===== 六、冷却 Cooldown =====
 	// 与技能一一对应，GE_Cooldown_XXX 用 SetByCaller 读它
 
 	FGameplayTag My_CoolDown_Fire_FireBolt;
 	FGameplayTag My_CoolDown_Fire_FireBlast;
 	FGameplayTag My_CoolDown_Arcane_ArcaneShards;
+	FGameplayTag My_CoolDown_Dodge;
 
 
 	// ===== 七、动画与插槽 Montage / Socket =====
@@ -155,17 +160,30 @@ public:
 
 
 	// ===== 八、玩家状态 Player =====
-
 	FGameplayTag My_Player_Block_InputPressed;
 	FGameplayTag My_Player_Block_InputReleased;
 	FGameplayTag My_Player_Block_InputHeld;
 	FGameplayTag My_Player_Block_CursorTrace;
 	FGameplayTag My_Player_Status_ShockLoop;
-
 	
+	// ===== 九、状态 State =====
+	// 角色当前处于什么状态：闪避中 / 已死亡 / 受击硬直 / 无敌帧
+	// 用法：GA 的 ActivationOwnedTags / ActivationBlockedTags、GE 的 GrantedTags
+
+	FGameplayTag My_State_Dodging;
+	FGameplayTag My_State_Dead;
+	FGameplayTag My_State_HitStun;
+	FGameplayTag My_State_Invulnerable;
+
+
+	// ===== 十、事件 Event =====
+	// 一次性 GameplayEvent：ASC->HandleGameplayEvent / WaitGameplayEvent 接
+
+	FGameplayTag My_Event_PerfectDodge; // 无敌帧 + 闪避中挡掉一次伤害（完美闪避），发给闪避 GA
+
+
 	TMap<FGameplayTag, FGameplayTag> DamageToResistance;
 	TMap<FGameplayTag, FGameplayTag> DamageToDebuff;
-
 
 private:
 	static FMy_AuraGameplayTags GameplayTagsInstance; // C++：声明，必须在这里

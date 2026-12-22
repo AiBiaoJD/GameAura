@@ -78,7 +78,7 @@ struct FMy_ItemGainEntry
  * 玩家控制器
  *
  * 这个类目前承担 7 块职责，代码里按下面的分块注释找对应位置：
- *   1. 玩家输入（Enhanced Input：移动 / Shift）
+ *   1. 玩家输入（Enhanced Input：移动）
  *   2. Ability 输入转发（InputConfig → ASC）
  *   3. 鼠标射线与高亮（CursorTrace / 高亮 / 光标显隐）
  *   4. 点击移动（ClickToMove：短按寻路 / 长按直走）
@@ -148,7 +148,7 @@ protected:
 private:
 	/* ==================== 1. 玩家输入（Enhanced Input） ====================
 	 * AuraContext 在 BeginPlay 里注册到 EnhancedInputLocalPlayerSubsystem；
-	 * MoveAction / ShiftAction 在 SetupInputComponent 里绑定到下面三个回调
+	 * MoveAction 在 SetupInputComponent 里绑定；技能输入（含 Shift 闪避）走 InputConfig 的 BindAbilityAction
 	 */
 
 	UPROPERTY(EditAnywhere, Category = "My_Input")
@@ -157,15 +157,7 @@ private:
 	UPROPERTY(EditAnywhere, Category = "My_Input")
 	TObjectPtr<UInputAction> MoveAction;
 
-	UPROPERTY(EditAnywhere, Category = "My_Input")
-	TObjectPtr<UInputAction> ShiftAction;
-
-	/* Shift 按住状态：AbilityInputTagHeld / Released 里决定左键是「技能」还是「移动」 */
-	bool bShiftKeyDown = false;
-
 	void Move(const FInputActionValue& InputActionValue);
-	void ShiftPressed() { bShiftKeyDown = true; };
-	void ShiftRelease() { bShiftKeyDown = false; };
 
 	/* ==================== 2. Ability 输入转发 ====================
 	 * SetupInputComponent 里用 BindAbilityAction 把 InputConfig 里的标签绑到下面三个回调，
@@ -184,6 +176,12 @@ private:
 	void AbilityInputTagPressed(FGameplayTag InputTag);
 	void AbilityInputTagHeld(FGameplayTag InputTag);
 	void AbilityInputTagReleased(FGameplayTag InputTag);
+
+	/* 是否左键输入 Tag：左键额外承担点击移动，其余键都是纯技能键 */
+	bool IsLMBInput(const FGameplayTag& InputTag) const;
+
+	/* 左键点地松手后的短按寻路（生成 Spline → AutoRun 沿它走） */
+	void HandleClickToMove();
 
 	/* ==================== 3. 鼠标射线 / 高亮 / 光标显隐 ====================
 	 * PlayerTick 每帧调 CursorTrace：发两条射线 + 两个接口判定
@@ -221,7 +219,7 @@ private:
 	FVector CachedDestination = FVector::Zero();   // 当前移动目标点（短按寻路 / 长按移动共用）
 	float FollowTime = 0.f;                        // 左键长按计时，判断短按 / 长按
 	bool bAutoRunning = false;                     // 是否正在沿 Spline 自动寻路
-	bool bTargeting = false;                       // 按下左键时鼠标是否在敌人身上（旧逻辑保留）
+	bool bTargeting = false;                       // 按下左键时鼠标是否在敌人身上：决定左键是放技能还是点击移动
 	float ShortPressThreshold = 0.5f;              // 短按的阈值（秒）
 
 	UPROPERTY(EditDefaultsOnly)

@@ -22044,3 +22044,150 @@ ItemId / 网格 / 缩放变化后要改显示，所以才有 OnRep。
 > Client RPC 只能服务器调、只在拥有者客户端执行，Listen Server 主机自己捡是本地直接执行；
 > UI 常驻面板用懒创建 + 一个 Timer 重置计时 + `bFadingOut` 标志防 StopAnimation 误触发；
 > 客户端要读的全局配置放 GameState，GameMode 只在服务器存在；音效用 `PlaySound2D` 在客户端本地播。**
+
+# 第 122 章 闪避跑通：Shift 输入重构、双 Commit 坑、Tag 配置与排查方法论
+
+## 122.1 这一章做了什么
+
+- 把旧的「Shift + 左键攻击」逻辑全删掉，Shift 只做闪避：`MY_IA_SHIFT`（Boolean，IMC 映射 LeftShift / RightShift）
+  → `My_DA_InputConfig` 加 `MY_IA_SHIFT → My_InputTag.Dodge` → `My_GA_Dodge.StartUpInputTag = My_InputTag.Dodge`。
+- `My_Aura_Controller` 三个输入入口重构：抽出 `IsLMBInput()` 和 `HandleClickToMove()`，
+  统一成「Block 检查 → 只有左键点地走特例 → 其余一律转发 ASC」。
+- 修掉闪避一直放不出来的真正原因：**`Super::ActivateAbility` 会替你 Commit 一次，导致冷却被提交两遍**。
+- 修正 `My_GA_Dodge` 蓝图里填错的 `Activation Owned Tags`（`My_State.Invulnerable` → `My_State.Dodging`）。
+- 验证结果：按 Shift 角色冲出，0.10s 后挂无敌帧 GE，0.6s 时间轴到点结束，冷却 0.8s。
+
+## 122.2 Shift 闪避输入链（从按键到 GA 激活）
+
+| 环节 | 位置 | 配的东西 |
+|---|---|---|
+| InputAction | `MY_IA_SHIFT` | Value Type = Boolean |
+| InputMappingContext | `IMC_Aura` | `MY_IA_SHIFT` → LeftShift / RightShift |
+| InputConfig | `My_DA_InputConfig` | AbilityInputActions 加一行 `MY_IA_SHIFT → My_InputTag.Dodge` |
+| GA | `My_GA_Dodge` | `StartUpInputTag = My_InputTag.Dodge` |
+| ASC | `AddAlwaysGivenActives` | 按 `StartUpInputTag` 给 spec 打 `DynamicAbilityTags` |
+
+- InputTag 是「逻辑槽位名」不是「物理键名」，所以不用为了 Shift 去改 Tag 名字；以后要加手柄 RB 闪避，
+  只是 IMC 里再映射一条到同一个 `MY_IA_SHIFT`。
+- `AbilityInputTagPressed` 只负责标记 + 广播（技能已在跑时）；**真正尝试激活在 `AbilityInputTagHeld`**
+  （每帧 TryActivateAbility，冷却一结束就自动放出来），外加 `bEnableInputBuffer` 的 0.15s 输入缓冲兜住快速点按。
+
+## 122.3 控制器输入三入口重构
+
+原来 Pressed / Held / Released 里各写一遍「是不是左键」的判断，现在统一：
+
+```cpp
+bool AMy_Aura_Controller::IsLMBInput(const FGameplayTag& InputTag) const
+{ return InputTag.MatchesTagExact(My_InputTag_LMB); }
+
+void AMy_Aura_Controller::AbilityInputTagPressed(FGameplayTag InputTag)
+{
+    if (Block_InputPressed) return;
+    if (IsLMBInput(InputTag)) { bTargeting = (ThisActor != nullptr); bAutoRunning = false; }
+    ASC->AbilityInputTagPressed(InputTag);          // 所有键（含左键）都转发
+}
+```
+
+- `Held` / `Released` 里只有「左键 && !bTargeting」走点击移动特例，其余直接 `return` 掉不转发；
+- 点地寻路那段抽成 `HandleClickToMove()`，`if (NavigationPath == nullptr) return;` 提前返回，
+  `FollowTime / bTargeting` 的重置留给调用方。
+- 之前删掉的东西：`ShiftAction`（UInputAction*）、`bShiftKeyDown`、`ShiftPressed()`、`ShiftRelease()`，
+  以及 `SetupInputComponent` 里那两行 Shift 绑定（现在只剩 MoveAction 和 BindAbilityAction）。
+
+## 122.4 双 Commit 坑（本章重点）
+
+**现象**：按 Shift 有 `My_CoolDown.Dodge` 冷却标签，但角色不动、`My_State.Dodging` 看不到、
+所有 `[Dodge]` 日志一条都没有。
+
+**排查到的铁证**：
+
+```
+[Dodge] 0 Commit 失败 | CheckCooldown=0 CheckCost=1 | CooldownTags=(My_CoolDown.Dodge)
+        | 剩余冷却=0.80 | CostGE=None | Owned=(My_State.Dodging, My_CoolDown.Dodge)
+```
+
+每次失败时「剩余冷却」都恰好是 0.80s（冷却时长本身），说明冷却 GE 是**这次激活刚刚挂上去的**。
+
+**根因**：`UGameplayAbility::ActivateAbility` 的 `else` 分支（`GameplayAbility.cpp:742-752`）：
+
+```cpp
+else
+{
+    // Native child classes may want to override ActivateAbility and do something like this:
+    // Do stuff...
+    if (CommitAbility(Handle, ActorInfo, ActivationInfo))   // ← 这行不是注释，是真代码
+    {
+        // Then do more stuff...
+    }
+}
+```
+
+- 蓝图**没有实现** `ActivateAbility` 事件（`bHasBlueprintActivate == false`）时，基类走 `else`，
+  **基类自己会 `CommitAbility` 一次**；有实现时走 `K2_ActivateAbility()`，不会 Commit。
+- 我的 C++ 又写了一遍 `CommitAbility` → 第二次 `CheckCooldown` 发现基类刚挂的 0.8s 冷却 → 失败 →
+  `EndAbility` → 位移 / 无敌帧 / 时间轴全都不执行。
+- 这也解释了「之前某次能看到『过了空指针检查』」——那次蓝图 Activate 事件生效，基类走了另一个分支。
+
+**修法**：C++ 原生 GA 的 `ActivateAbility` **不要调 `Super::ActivateAbility`**，冷却 / 消耗自己提交一次：
+
+```cpp
+void UMy_AuraDodgeAbility::ActivateAbility(...)
+{
+    if (!CommitAbility(Handle, ActorInfo, ActivationInfo)) { EndAbility(...); return; }
+    ...
+}
+```
+
+- 其他 My_ 技能（`My_AuraProjectileSpell`、`My_AuraPassiveAbility`）虽然调了 Super，但自己没再 Commit，
+  所以不受影响——它们靠蓝图 Event ActivateAbility 里的 CommitAbility 节点。
+- 教训：**「调了 Super 又自己 Commit」= 双提交**；要么全交基类 / 蓝图，要么全自己来。
+
+## 122.5 Tag 配置：Activation Owned Tags 别填错
+
+`My_GA_Dodge` 的 Class Defaults（构造函数里读不到 native tag，只能在蓝图配）：
+
+| 容器 | 内容 |
+|---|---|
+| Activation Owned Tags | `My_State.Dodging` |
+| Activation Blocked Tags | `My_State.Dead`、`My_State.Dodging`、`My_State.HitStun` |
+| Cancel Abilities with Tag | `My_Abilities.Fire.FireBolt`、`My_Abilities.Fire.FireBlast`、`My_Abilities.Lighting.Electrocute`、`My_Abilities.Arcane.ArcaneShards` |
+| Block Abilities with Tag | 同上四个 |
+| Ability Tags | 留空（`SaveAbilitiesTo` 会把带 AbilityTag 的当技能树技能存档） |
+
+- 之前错把 `My_State.Invulnerable` 填进 `Activation Owned Tags`：那会让**整个闪避（前摇 + Active + 后摇）都无敌**，
+  完美闪避的判定窗口被拉成全程。无敌帧只能由 `My_GE_Dodge_Invulnerable` 在 `OnActiveBegin()`（0.10s）挂，
+  Duration 覆盖成 `ActiveTime`（0.30s），到期自动摘。
+- 时间轴回顾：Startup 0.10s → Active 0.30s（无敌帧）→ Recovery 0.20s；CancelWindow 0.42s；冷却 0.8s。
+
+## 122.6 排查方法论（这次最值钱的部分）
+
+1. **`UE_LOG(LogTemp, Warning, ...)` 在本项目日志里不出现**，改 **Error 级**才写进 `Saved/Logs/Aura.log`。
+   以后排查直接用 Error 级，或者读日志文件，别让用户反复截图。
+2. **屏幕消息用固定 Key**（`GEngine->AddOnScreenDebugMessage(Key, Time, Color, Msg)`）：
+   同一步独占一行、反复覆盖，**跟消息先后顺序无关**；用 `-1` 每次追加，多了以后很难判断是哪一次激活。
+3. **看 DLL 时间戳**：`Source` 比 `Binaries/Win64/UnrealEditor-Aura-Win64-DebugGame.dll` 新 = 新代码没编译；
+   改了 C++ 还要**关掉编辑器重开**，否则跑的还是旧 DLL（Live Coding 没生效时）。
+4. `showdebug abilitysystem` 的 `Owned Tags`：开局为空可以排除「Tag 一直挂着没清」；
+   激活瞬间能看到 `ActivationOwnedTags` 是否被加上。
+5. 排查顺序：**先证明「有没有进这个函数」→ 再证明「哪一步的分支走偏」**，不要一上来猜业务逻辑。
+6. 一个反直觉的点：`CommitAbility` 返回 false 时 `FailedTags` 可能是空的——
+   `Ability.ActivateFail.Cooldown/Cost` 这两个 Tag 项目里没注册，塞不进容器；
+   要自己调 `CheckCooldown` / `CheckCost` / `GetCooldownTimeRemaining` 看具体是哪一项。
+
+## 122.7 为什么「完美闪避」很难测
+
+- 完美闪避的判定是：**伤害已经打到你身上，但被无敌帧 GE（`My_State.Invulnerable`）挡掉了** →
+  `My_ExeCalc_Damage` 的无敌帧早退分支发现目标同时有 `My_State.Dodging` → 发 `My_Event.PerfectDodge`。
+- 现在闪避是 `LaunchCharacter` 位移（`DodgeDistance` 配成 600，初速 2000 cm/s），**一按就冲出长矛碰撞体**：
+  根本没被命中 → 没有伤害结算 → 自然没有完美闪避事件。「闪出去了」≠「完美闪避」，只是「没被打中」。
+- 所以测法要改：
+  1. 临时把 `DodgeDistance` 改成 0（或把 `ActiveTime` / 无敌帧调长到 0.6s）先验证判定链路；
+  2. 站在哥布林长矛攻击范围内，等它戳到的一瞬间按 Shift（无敌帧 0.10~0.40s，要在戳中前 0.1s 左右按）；
+  3. 在 `My_ExeCalc_Damage` 的无敌帧早退分支打一条 Error 日志，确认是否真的进过；
+  4. `My_GC_PerfectDodge` 的 `OnExecute` 现在还是空的，所以「没有提示」是正常的，接上特效 / 音效才有反馈。
+- 哥布林的伤害判定在长矛尖端的碰撞体上（蒙太奇期间才开启），所以「什么时候算被打中」取决于长矛动画，
+  这也是时机难卡的原因；明天先用「位移归零」把判定跑通，再调时机。
+
+## 122.8 一句话总结
+
+> **C++ 原生 GA 里不要同时调 `Super::ActivateAbility` 又自己 `CommitAbility`——蓝图没实现 Activate 事件时基类会替你 Commit，第二次必撞自己刚挂的冷却；`Activation Owned Tags` 只放 `My_State.Dodging`，无敌帧只能由 GE 在 Active 段挂；排查用 Error 级日志 + 固定 Key 屏幕消息 + DLL 时间戳；完美闪避要求「被打中但被无敌帧挡掉」，闪出去没被打中是不会触发的。**

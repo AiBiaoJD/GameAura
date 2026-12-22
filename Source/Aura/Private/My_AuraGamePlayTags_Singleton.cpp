@@ -77,6 +77,7 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	GameplayTagsInstance.My_InputTag_5 = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_InputTag.5"), FString("Input for Key 5."));
 	GameplayTagsInstance.My_InputTag_Passive_1 = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_InputTag.Passive.1"), FString("Passive Input 1 just for Ability"));
 	GameplayTagsInstance.My_InputTag_Passive_2 = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_InputTag.Passive.2"), FString("Passive Input 2 just for Ability"));
+	GameplayTagsInstance.My_InputTag_Dodge = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_InputTag.Dodge"), FString("Dodge Input."));
 
 	/*
 	* Effect SetbyCaller Tag
@@ -179,7 +180,7 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	*/
 	GameplayTagsInstance.My_Abilities_Attack = UGameplayTagsManager::Get().AddNativeGameplayTag(
 		FName("My_Abilities.Attack"),
-		FString("Attack Melee Tag")
+		FString("Attack Melee Tag (currently enemy MeleeAttack / RangerAttack)")
 	);
 
 	GameplayTagsInstance.My_Abilities_Summon = UGameplayTagsManager::Get().AddNativeGameplayTag(
@@ -190,6 +191,11 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	GameplayTagsInstance.My_Abilities_HitReact = UGameplayTagsManager::Get().AddNativeGameplayTag(
 		FName("My_Abilities.HitReact"),
 		FString("Hit React Ability Tag")
+	);
+
+	GameplayTagsInstance.My_Abilities_Dodge = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Abilities.Dodge"),
+		FString("Dodge Ability Tag")
 	);
 
 	GameplayTagsInstance.My_Abilities_None = UGameplayTagsManager::Get().AddNativeGameplayTag(
@@ -295,6 +301,11 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 		FString("ArcaneShards CoolDown Tag")
 	);
 
+	GameplayTagsInstance.My_CoolDown_Dodge = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_CoolDown.Dodge"),
+		FString("Dodge CoolDown Tag")
+	);
+
 
 	/*
 	* Combat Socket
@@ -357,6 +368,34 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	GameplayTagsInstance.My_Player_Status_ShockLoop = UGameplayTagsManager::Get().AddNativeGameplayTag(
 		FName("My_Player.Status.ShockLoop"),
 		FString("Be ShockLoop Status When using Electrocute Ability")
+	);
+
+	/*
+	* State Tags（角色状态）
+	*/
+	GameplayTagsInstance.My_State_Dodging = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_State.Dodging"),
+		FString("Dodging State")
+	);
+	GameplayTagsInstance.My_State_Dead = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_State.Dead"),
+		FString("Dead State")
+	);
+	GameplayTagsInstance.My_State_HitStun = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_State.HitStun"),
+		FString("HitStun State")
+	);
+	GameplayTagsInstance.My_State_Invulnerable = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_State.Invulnerable"),
+		FString("Invulnerable State (i-frame)")
+	);
+
+	/*
+	* Event Tags（一次性 GameplayEvent）
+	*/
+	GameplayTagsInstance.My_Event_PerfectDodge = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Event.PerfectDodge"),
+		FString("Perfect Dodge Triggered Event")
 	);
 
 

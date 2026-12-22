@@ -11,6 +11,7 @@
 #include "Aura/Public/My_AbilitySystem/Data/My_AbilityInfo.h"
 #include "Aura/Public/My_Character/MyCharacter_Base.h"
 #include "My_Interraction/My_PlayerInterface.h"
+#include "Engine/World.h"
 
 UMy_AuraAbilitySystemComponent::UMy_AuraAbilitySystemComponent()
 {
@@ -73,6 +74,35 @@ void UMy_AuraAbilitySystemComponent::AddCharacterPassiveAbilitiesFromASC(const T
 		 * 这个被动一旦被顶掉槽位 EndAbility，引擎就会把 Spec 删掉，再也装不回来 */
 		const FGameplayAbilitySpecHandle Handle = GiveAbility(AbilitySpec);
 		TryActivateAbility(Handle);
+	}
+}
+
+/* 补发常驻主动能力：按类去重，给法同开局主动技能（StartUpInputTag + Equipped，不自动激活） */
+void UMy_AuraAbilitySystemComponent::AddAlwaysGivenActives(const TArray<TSubclassOf<UGameplayAbility>>& Actives)
+{
+	TSet<UClass*> ExistingClasses;
+	{
+		FScopedAbilityListLock ActiveScopeLock(*this);
+		for (const FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
+		{
+			if (AbilitySpec.Ability)
+			{
+				ExistingClasses.Add(AbilitySpec.Ability->GetClass());
+			}
+		}
+	}
+
+	for (const TSubclassOf<UGameplayAbility>& Ability : Actives)
+	{
+		if (!Ability || ExistingClasses.Contains(Ability.Get())) continue;
+
+		FGameplayAbilitySpec AbilitySpec = FGameplayAbilitySpec(Ability, 1);
+		if (const UMy_AuraGameplayAbilityBase* AuraAbility = Cast<UMy_AuraGameplayAbilityBase>(AbilitySpec.Ability))
+		{
+			AbilitySpec.DynamicAbilityTags.AddTag(AuraAbility->StartUpInputTag);
+			AbilitySpec.DynamicAbilityTags.AddTag(FMy_AuraGameplayTags::GetInstance().My_Abilities_Status_Equipped);
+			GiveAbility(AbilitySpec);
+		}
 	}
 }
 
@@ -281,6 +311,18 @@ void UMy_AuraAbilitySystemComponent::AbilityInputTagPressed(const FGameplayTag I
 				//             they may replicate the InputPressed event to the server.
 				InvokeReplicatedEvent(EAbilityGenericReplicatedEvent::InputPressed, AbilitySpec.Handle, AbilitySpec.ActivationInfo.GetActivationPredictionKey());
 			}
+
+			/* 输入缓冲：开了 bEnableInputBuffer 的技能，按下这一下先记进窗口。
+			 * 不管技能此刻是不是正在跑 —— "闪避 Recovery 里再按一下接第二段闪避"就是靠它 */
+			if (const UMy_AuraGameplayAbilityBase* AuraAbility = Cast<UMy_AuraGameplayAbilityBase>(AbilitySpec.Ability))
+			{
+				if (AuraAbility->bEnableInputBuffer && GetWorld() != nullptr)
+				{
+					const float Window = AuraAbility->InputBufferWindowOverride > 0.f ? AuraAbility->InputBufferWindowOverride : InputBufferWindow;
+					BufferedInputTag = InputTag;
+					BufferedInputExpireTime = GetWorld()->GetTimeSeconds() + Window;
+				}
+			}
 		}
 	}
 }
@@ -317,31 +359,74 @@ void UMy_AuraAbilitySystemComponent::AbilityInputTagHeld(const FGameplayTag Inpu
 }
 
 /* 【松开瞬间，只调一次】—— ★ 把标记设回 false 的是这里，不是 Held
- * 职责：① 标记 = false
- *       ② 转发 InputReleased() 钩子给技能实例
- *       ③ 广播 InputReleased 事件 —— 按住型技能（如电击）"松手生效"全靠它 */
+ * 职责：① 标记 = false（无条件，保证和真实按键同步）
+ *       ② 技能还活着时，转发 InputReleased() 钩子给技能实例
+ *       ③ 技能还活着时，广播 InputReleased 事件 —— 按住型技能（如电击）"松手生效"全靠它 */
 void UMy_AuraAbilitySystemComponent::AbilityInputTagReleased(const FGameplayTag InputTag)
 {
 	if (!InputTag.IsValid()) return;
 	FScopedAbilityListLock ActiveScopeLock(*this);
 	for (FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
 	{
-		// 注意比 Pressed/Held 多了一个 IsActive() 条件：
-		//   只有"技能还活着"才有必要告诉它"松手了"。
-		//   瞬发技能（如火球）松手时早已结束，整段都不会进来 —— 标记也不用改，
-		//   反正下次按下会重新设成 true。
-		if (AbilitySpec.DynamicAbilityTags.HasTagExact(InputTag) && AbilitySpec.IsActive())
-		{
-			// ① 标记 = false（给 WaitInputXxx 的 bTestAlreadyXxx 用）
-			//    ② 同时转发 InputReleased() 钩子给技能实例（C++ override 用）
-			//    （注：这个函数本身【不广播任何委托】，广播在下面那句）
-			AbilitySpecInputReleased(AbilitySpec);
+		if (!AbilitySpec.DynamicAbilityTags.HasTagExact(InputTag)) continue;
 
-			// ③ 广播"松开"事件 —— 这是 WaitInputRelease 的【唯一】触发途径。
-			//    按住型技能（电击等）松手就生效，靠的就是这一句。
+		// ① 标记 = false（给 WaitInputXxx 的 bTestAlreadyXxx 用）—— 无条件清，
+		//    瞬发技能（如火球）松手时早已结束，也要清掉，否则标记会残留成 true。
+		//    ② 技能还活着时，这个函数会顺带转发 InputReleased() 钩子给技能实例（C++ override 用）。
+		//    （注：这个函数本身【不广播任何委托】，广播在下面那句）
+		AbilitySpecInputReleased(AbilitySpec);
+
+		// ③ 只有技能还活着才有必要广播"松开"事件 —— 这是 WaitInputRelease 的【唯一】触发途径。
+		//    按住型技能（电击等）松手就生效，靠的就是这一句。
+		if (AbilitySpec.IsActive())
+		{
 			InvokeReplicatedEvent(EAbilityGenericReplicatedEvent::InputReleased, AbilitySpec.Handle, AbilitySpec.ActivationInfo.GetActivationPredictionKey());
 		}
 	}
+}
+
+/* 【输入缓冲：Tick 里每帧重试一次】
+ * ------------------------------------------------------------------------------------------
+ * 为什么还需要它：Held 里本来就每帧 TryActivateAbility，但那只对【按住不放】有效。
+ * 玩家"点一下"（按下 → 松开）想接第二段闪避时，松手后 Held 就不调了，
+ * 这一下输入等于丢了。缓冲就是给这种快速点击用的：
+ *
+ *   Pressed  → 记下 (Tag, 过期时间 = 现在 + 0.15s)
+ *   Tick     → 窗口没过期就每帧试一次，能激活就补发，补发完清掉
+ *   过期     → 直接清掉（被冷却 / 死亡挡住超过 0.15s 就认了，不再排队）
+ *
+ * 只在本地玩家进程里有值：Pressed 只有本地 PlayerController 的输入会调，
+ * 服务器上别人的 ASC 永远 BufferedInputTag 无效，Tick 第一行就返回了 */
+void UMy_AuraAbilitySystemComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	if (!BufferedInputTag.IsValid()) return;
+
+	if (GetWorld() == nullptr || GetWorld()->GetTimeSeconds() > BufferedInputExpireTime)
+	{
+		ClearBufferedInput();
+		return;
+	}
+
+	FScopedAbilityListLock ActiveScopeLock(*this);
+	for (FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
+	{
+		if (AbilitySpec.DynamicAbilityTags.HasTagExact(BufferedInputTag) && !AbilitySpec.IsActive())
+		{
+			if (TryActivateAbility(AbilitySpec.Handle))
+			{
+				ClearBufferedInput();
+				return;
+			}
+		}
+	}
+}
+
+void UMy_AuraAbilitySystemComponent::ClearBufferedInput()
+{
+	BufferedInputTag = FGameplayTag();
+	BufferedInputExpireTime = 0.0;
 }
 
 void UMy_AuraAbilitySystemComponent::ForEachAbility(const FMy_ForEachAbilitySignature& Delegate)

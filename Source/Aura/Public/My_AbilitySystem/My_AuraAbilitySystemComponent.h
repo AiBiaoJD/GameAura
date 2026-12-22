@@ -91,6 +91,11 @@ public:
 	 *  （后者会打 RemoveAfterActivation，被动被顶掉 EndAbility 时 Spec 会被引擎删掉） */
 	void AddCharacterPassiveAbilitiesFromASC(const TArray<TSubclassOf<UGameplayAbility>>& StartupPassiveAbility);
 
+	/** 【服务器】补发"技能树外的常驻主动能力"（闪避这类）：不进 AbilityInfo、不进存档，
+	 *  读档后不会从 SavedAbilities 恢复，所以每次 Possess 都要对一遍账。
+	 *  按类去重：已经给了的（新游戏开局给的 / 存档恢复的）直接跳过，不会给双份 */
+	void AddAlwaysGivenActives(const TArray<TSubclassOf<UGameplayAbility>>& Actives);
+
 	/** 技能列表是否已就绪。Overlay 图标和服务器侧被动对账都拿它当门禁。
 	 *  服务器：发放完主动 + 被动后置 true；客户端：OnRep_ActivateAbilities 首次进来时置 true */
 	bool bStartupAbilityGiven = false;
@@ -114,6 +119,14 @@ public:
 	void AbilityInputTagPressed(const FGameplayTag InputTag);
 	void AbilityInputTagHeld(const FGameplayTag InputTag);
 	void AbilityInputTagReleased(const FGameplayTag InputTag);
+
+	/* 输入缓冲窗口（秒）：按下瞬间放不出来时记下这次输入，窗口内每帧重试，能激活就补发。
+	 * 只对 GA 上开了 bEnableInputBuffer 的技能生效；单个技能可用 InputBufferWindowOverride 覆盖 */
+	UPROPERTY(EditDefaultsOnly, Category = "My_Ability|Input")
+	float InputBufferWindow = 0.15f;
+
+	/** 清掉已记录的缓冲输入 */
+	void ClearBufferedInput();
 
 	/* ==================== 5. 技能查询 ==================== */
 
@@ -221,4 +234,14 @@ protected:
 	 *           ② 被顶掉槽位的技能降级后，让 UI 知道它变回 Unlocked */
 	UFUNCTION(Client, Reliable)
 	void ClientUpdateAbilityStatus(const FGameplayTag& AbilityTags, const FGameplayTag& StatusTag, int32 AbilityLevel);
+
+	/* 输入缓冲：按下瞬间放不出来时记一次，Tick 里每帧重试。
+	 * 只有本地玩家（按下发生的那个进程）会有值，服务器上别人的 ASC 永远为空 */
+	virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+private:
+	
+	/** 缓冲中的输入 Tag 和过期时间（世界时间秒） */
+	FGameplayTag BufferedInputTag;
+	double BufferedInputExpireTime = 0.0;
 };
