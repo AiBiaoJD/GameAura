@@ -22191,3 +22191,137 @@ void UMy_AuraDodgeAbility::ActivateAbility(...)
 ## 122.8 一句话总结
 
 > **C++ 原生 GA 里不要同时调 `Super::ActivateAbility` 又自己 `CommitAbility`——蓝图没实现 Activate 事件时基类会替你 Commit，第二次必撞自己刚挂的冷却；`Activation Owned Tags` 只放 `My_State.Dodging`，无敌帧只能由 GE 在 Active 段挂；排查用 Error 级日志 + 固定 Key 屏幕消息 + DLL 时间戳；完美闪避要求「被打中但被无敌帧挡掉」，闪出去没被打中是不会触发的。**
+
+# 第 123 章 完美闪避反馈：音效分层与子弹时间（本地慢动作）及 Static Cue 的坑
+
+## 123.1 这一章做了什么
+
+- 完美闪避的反馈链补上了：**音效**和**子弹时间（本地慢动作）**，都是在 `My_GC_PerfectDodge` 这个 Cue 里触发，逻辑落到 `MY_BP_AuraController`。
+- 音效：纯 Python（无 numpy，只用 `wave` / `array`）合成了三段 WAV，放在 `Content/Assets/Sounds/Abilities/Dodge/`：
+  - `SFX_PerfectDodge.wav`（1.7s）：扫频 whoosh（240→2900→650Hz）+ sub drop（160→44Hz 指数衰减）+ 非谐波水晶 chime（6 个泛音 1864~7458Hz 微失谐）+ click + Schroeder 混响（4 comb + 2 allpass），归一化峰值 0.89。
+  - `SFX_Dodge.wav`（0.6s）：普通闪避的扫频风声 + 低频布料噪声 + 轻混响，峰值 0.82。
+  - `SFX_PerfectDodge_Layer.wav`（1.6s）：**分层版**，去掉 whoosh，只留 chime + sub drop，专门叠在普通闪避音效之上。
+- `Config/DefaultGameplayTags.ini` 新增 `GameplayCue.My_Dodge`（普通闪避 Cue `My_GC_Dodge` 已建蓝图，接入收尾留给明天）。
+- 子弹时间已跑通，但中间踩了 4 个跟 GAS / 蓝图机制强相关的坑，**坑比实现本身更值得记**。
+
+## 123.2 普通闪避音 + 完美闪避音会不会重叠
+
+- 会。`DodgeCueTag` 在 `ActivateAbility` 按下那一刻 `ExecuteGameplayCue`，`PerfectDodgeCueTag` 在 `OnPerfectDodgeEvent`（擦身判定命中那一刻）才触发，两段在时间上重叠。
+- `SFX_Dodge` 的 RMS 每 0.1s：0.221 → 0.092 → 0.021 → 0.005，前 0.3s 最响。
+- 三方案：A 普通闪避不播音（只留完美闪避）；B **分层**（普通闪避播风声 whoosh，完美闪避只叠 chime + sub drop 的分层版）；C 完美闪避触发时把普通闪避音停掉/压低（ducking）。
+- 选 B：`My_GC_Dodge` 播 `SFX_Dodge`，`My_GC_PerfectDodge` 改用 `SFX_PerfectDodge_Layer`（还没导入替换）。
+
+## 123.3 时间膨胀机制（源码依据）
+
+| 项 | 源码 | 结论 |
+|---|---|---|
+| `AWorldSettings::TimeDilation` | `WorldSettings.h:761` `UPROPERTY(transient, replicated)`；`WorldSettings.cpp:300` `DOREPLIFETIME` | 服务器改会**复制给所有客户端** |
+| 世界每帧怎么用它 | `LevelTick.cpp:1374` `DeltaSeconds *= Info->GetEffectiveTimeDilation()` | 所有 Actor tick 的 DeltaTime 都被缩放 |
+| 网络是否受影响 | `LevelTick.cpp:1672` `BroadcastTickFlush(RealDeltaSeconds)`（注释 undilated） | 网络 flush 用真实时间，**不受慢动作影响** |
+| `AActor::CustomTimeDilation` | `Actor.h:617`（不复制）；`Actor.h:4220` `ExecuteTickHelper`：`DeltaTime * MyOwner->CustomTimeDilation` 作用到所有组件 | 只改本进程该 Actor 的倍率，服务器和客户端各自独立 |
+
+- **实际倍率 = 世界倍率 × CustomTimeDilation**。
+- 想「世界 0.3、自己正常」→ 给本地玩家 Custom 设 `1 / 0.3 = 3.3333`。
+
+## 123.4 子弹时间方案选型与权限模型
+
+三种做法：
+
+1. **3.1 全服慢动作**：直接 `Set Global Time Dilation(0.3)`。单机完全够；Listen Server 下服务器世界时间被改 → 复制给全服，所有玩家一起慢。
+2. **3.2 全客户端本地慢**：所有客户端各自改本地世界 0.3 + 各自给本地玩家补 Custom。能做出「只有闪避者觉得快」，但改的是每个进程的世界，复杂。
+3. **3.2 简化版（本方案 X，采用）**：**只在闪避者所在客户端进程**做慢动作：本地 `Set Global Time Dilation(0.3)` + 本地玩家 `Set Custom Time Dilation(3.3333)` + Timer 0.075s 后恢复 1.0 / 1.0。**服务器和其他客户端完全不碰**。
+
+### 为什么只改本地不会出问题：谁模拟、谁预测
+
+| 角色 | 服务器进程 | 客户端 A 进程 | 客户端 B 进程 |
+|---|---|---|---|
+| 玩家 A 角色 | Authority 模拟 | **AutonomousProxy 本地预测** | SimulatedProxy 收复制 |
+| 玩家 B 角色 | Authority 模拟 | SimulatedProxy 收复制 | **AutonomousProxy 本地预测** |
+| 敌人（哥布林） | Authority 模拟 | SimulatedProxy 收复制 | SimulatedProxy 收复制 |
+
+- 客户端 A 本地世界里，**只有自己的角色是「两边各模拟一份」**，所以世界倍率只有它是服务器 × 本地两套不一致 —— 给它补 `CustomTimeDilation(3.3333)` 把本地倍率拉回 1.0，就和服务器一致了，不会橡皮筋。
+- 敌人 / 其他玩家在自己屏幕上是 **SimulatedProxy**：`SimulatedTick` 只按复制过来的位置插值、`SmoothClientPosition` 平滑（约 0.1s 追平）。慢动作 0.25s 内它们只是「在 A 屏幕上看起来慢了点」，服务器上它们照跑。
+- **会不会闪跳 / 闪退**：不会闪退。A 屏幕上其他角色落后服务器的距离 ≈ 速度 × 0.175s（慢动作 0.25s 里少走的部分），恢复后用约 0.1s 平滑追回来；只有特别快的投射物可能有一小跳。
+
+### `Get Player Controller(PlayerIndex)` 的 0 是什么
+
+- `GameplayStatics.cpp:312`：先遍历 `GameInstance->GetLocalPlayers()`（本地玩家 PC），再遍历 `GameState->PlayerArray`（远程 PC，仅服务器端能拿到），最后 `PlayerControllerIterator` 兜底。
+- **index 0 = 本进程的主本地玩家**，不是「网络里第 0 号玩家」。只有分屏 / 一台机器多个本地玩家（魂斗罗式）时才有 index 1、2 的本地玩家（`CreatePlayer` 创建）。
+- 注释里说 `Get Player Character` 取 PC 的 Pawn、非 `ACharacter` 返回 null 就是这个意思。
+
+### Timer 为什么填 0.075 而不是 0.25
+
+- `Set Timer by Event` 走**世界时间**：`LevelTick.cpp:1576` `TimerManager->Tick(DeltaSeconds)` 里的 DeltaSeconds 已经被膨胀过。
+- 真实想持续 0.25s → 世界慢 0.3 倍 → Timer 要填 `0.25 × 0.3 = 0.075`。
+- 通用公式：**Timer 值 = 想要的真实秒数 × 当前世界倍率**。Timer 回调本身在同一调用栈里触发，回调里 `GetWorld()` 在 PC 上永远有效（这点见 123.5 的坑 2）。
+
+## 123.5 蓝图踩坑四连（本章最值钱的部分）
+
+### 坑 1：只勾 Pure 不勾 Const → 连上 Branch 就报错
+
+报错：`Function ... can modify state and cannot be called on 'self' because it is a read-only Target in this context`。
+
+- `CallFunctionHandler.cpp:398`：`bIsNonConstFunction = !HasAnyFunctionFlags(FUNC_Const|FUNC_Static)` —— 判断的是 **Const 标志**，不是 Pure 标志。
+- Pure 复选框只设 `FUNC_BlueprintPure`；`Const` 复选框才设 `FUNC_Const`。
+- **`Const` 在 Details 面板被折叠进 `▶ Advanced`**（`BlueprintDetailsCustomization.cpp:4049` 的 `AddCustomRow(..., true)`），所以一开始找不到。
+- 纯节点悬空不被编译，所以「不连 Branch 正常，一连就报错」——连到条件上才触发编译。
+
+### 坑 2：`Accessed None`（Static Cue 的 `GetWorld()` 在 Timer 回调里是 null）
+
+报错：`Accessed None trying to read property CallFunc_GetPlayerCharacter_ReturnValue` / `Set CustomTimeDilation`，结果子弹时间恢复不了。
+
+- 原因：Static Cue 的蓝图节点跑在 **CDO** 上（日志里 `Default__My_GC_PerfectDodge_C`），它不在场景里。
+- `UGameplayCueNotify_Static::GetWorld()` 返回 `UGameplayCueManager::GetCachedWorldForGameplayCueNotifies()` → 静态 `CurrentWorld`：
+  - `GameplayCueManager.cpp:205` 在 `RouteGameplayCue` 里设成 `TargetActor->GetWorld()`，`:228` 函数结束置回 `nullptr`。
+  - 所以 **`GetWorld()` 只在 OnExecute 这次调用栈里有效**；Timer 回调在几十毫秒后的另一帧执行，`CurrentWorld` 已是 null。
+  - 于是回调里 `Get Player Character` 拿 null、`Set Global Time Dilation`（World Context 无效）静默失效。
+
+### 坑 3：函数图里没有 `Add Custom Event`
+
+- 在 EventGraph 从 `Set Timer by Event` 的 Event 引脚拖出来有 `Add Custom Event...`（`BlueprintEventNodeSpawner.cpp:118` 的菜单名），在 `OnExecute` 函数图里没有。
+- 原因：**Custom Event 只能定义在 EventGraph（Ubergraph）**，它是图的入口节点；函数图的入口只有 `FunctionEntry`，不能放事件节点（`BlueprintEditor.cpp:5759` 明文 `"cannot be placed in function graph"`）。
+- 正确做法：事件建在 EventGraph，函数图里从 Event 引脚搜索选择**已有的那个事件**（或者直接用 `Set Timer by Function Name` 填字符串函数名，但改名不会自动同步，不推荐）。
+
+### 坑 4：`Variable 'CachedPlayer' is read-only within this context`（最隐蔽）
+
+- 现象：`OnExecute` 图里写 `Set CachedPlayer` 就报只读；把写变量挪进 `ApplyBulletTime` 函数再被 `OnExecute` 调用，又会报「非 const 函数不能在只读 self 上调用」。
+- 根因：**`GameplayCueNotify_Static::OnExecute` 在 C++ 里就是 `const` 函数**（`GameplayCueNotify_Static.h:44`）：
+
+  ```cpp
+  bool OnExecute(AActor* MyTarget, const FGameplayCueParameters& Parameters) const;
+  ```
+
+  蓝图 override 之后，整个 `OnExecute` 图都是 **const 上下文**（`self` 只读）：
+  - `Set` 成员变量 → `VariableSetHandler.cpp:110` 报 `read-only within this context`（注意变量本身并没有勾 BlueprintReadOnly）；
+  - 调 `self` 上的非 const 函数（包括自己写的普通蓝图函数、Custom Event）→ `CallFunctionHandler.cpp:417` 报 `can modify state ... read-only Target`。
+  - 而调别的对象的非 const 函数（Target 是别的 Actor）不受限制。
+
+## 123.6 最终落地结构（职责分离）
+
+Static Cue 定位是**无状态、纯表现**，所以把「有跨帧状态的慢动作」挪到 PlayerController：
+
+- `My_GC_PerfectDodge`（Static）`OnExecute` 只留：
+  - `Play Sound 2D`（音效）；
+  - `ShouldApplyBulletTimeLocally`（Pure + Const 都勾）：`Is Standalone OR (NOT Is Server AND 本地玩家有 My_State.Dodging)`；
+  - `Branch` → True → `Get Player Controller(0)`（World Context 用 self，此刻有效）→ `Cast to MY_BP_AuraController` → 调用 Custom Event `ApplyPerfectDodgeSlowMo`。
+- `MY_BP_AuraController`（真 Actor、非 const、`GetWorld()` 永远有效）的 **EventGraph** 里两个 Custom Event：
+  - `ApplyPerfectDodgeSlowMo`：`Set Global Time Dilation(0.3)`（World Context = self）→ `Set Custom Time Dilation(3.3333)`（Target = `Get Controlled Pawn`）→ `Set Timer by Event(0.075)` 绑定 `EndPerfectDodgeSlowMo`。
+  - `EndPerfectDodgeSlowMo`：`Set Global Time Dilation(1.0)` + `Set Custom Time Dilation(1.0)`（同样 World Context = self / Target = Controlled Pawn）。
+- **不需要 `CachedPlayer` 变量了**，因为回调的 self 就是 PC，`GetWorld()` 一直有效。
+
+## 123.7 Listen Server 下的行为与取舍
+
+| 模式 | NetMode | Is Standalone | Is Server | 是否触发子弹时间 |
+|---|---|---|---|---|
+| Standalone | `NM_Standalone` | true | true（无 NetDriver 时 `IsServer` 默认 true） | ✅ 靠 OR 左边 |
+| ListenServer 主机（Number=1） | `NM_ListenServer` | false | true | ❌（`NOT IsServer` 为 false） |
+| ListenServer 客户端（Number=2） | `NM_Client` | false | false | ✅ 看本地玩家有没有 `My_State.Dodging` |
+
+- `Is Standalone`（`UKismetSystemLibrary::IsStandalone`）判 `NetMode == NM_Standalone`；`Is Server`（`UWorld::IsServer`）无 NetDriver 返回 true、有 NetDriver 问 NetDriver。
+- **主机为什么补不了**：主机没有「本地那一份角色」，它的角色就是服务器 Authority 那份（和客户端的 AutonomousProxy 不同）。主机改 Global 会复制全服；只给自己 Custom 3.3333 而不慢世界 → 只是自己 3.33 倍速（连动画、冷却、闪避距离都放大），不是子弹时间。
+- 结论：**ListenServer 下主机没有子弹时间是结构性取舍**，演示用 Standalone 或客户端窗口，笔记/文档写明即可。
+- 顺带理解：PIE 单机秒进是因为一个进程一个世界、不走连接；ListenServer 是**两个进程各自加载一份地图** + 网络握手 + 服务器 `PostLogin`/`RestartPlayer` spawn Pawn 再复制，所以会停在 `Waiting for players to load the map...`，且客户端刚连上时 `Get Player Character(0)` 可能还是 null。
+
+## 123.8 一句话总结
+
+> **子弹时间在本地客户端做（世界 0.3 + 本地玩家 Custom 3.3333 + 按世界倍率折算的 0.075s Timer），只碰本地预测角色所以不橡皮筋，ListenServer 主机端不做是合理取舍；Static Cue 的 `OnExecute` 是 C++ `const`（存不了任何成员变量）且 `GetWorld()` 只在 `OnExecute` 调用栈内有效（Timer 回调里为 null），所以带跨帧状态的逻辑必须放到真正的 Actor（这里是 PlayerController）上，Custom Event 只能建在 EventGraph；纯函数要 Pure + Const 同时勾。**
