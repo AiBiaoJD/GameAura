@@ -160,8 +160,13 @@ void UMy_AuraDodgeAbility::ApplyDisplacement(const FVector& Direction)
 		return;
 	}
 
-	// 没配 Montage：占位位移，速度 = 距离 / ActiveTime，让位移铺满 Active 段
-	Character->LaunchCharacter(Direction * (DodgeDistance / ActiveTime), true, true);
+	// 没配 Montage：占位位移，速度单独配（DodgeSpeed），跟 i-frame 时长（ActiveTime）解耦
+	// 距离为 0 时（原地闪避 / 调判定用）不调 LaunchCharacter，免得白切一帧 MOVE_Falling
+	if (DodgeDistance > 0.f)
+	{
+		const float Speed = DodgeSpeed > 0.f ? DodgeSpeed : DodgeDistance / ActiveTime;
+		Character->LaunchCharacter(Direction * Speed, true, true);
+	}
 }
 
 void UMy_AuraDodgeAbility::ApplyInvulnerable()

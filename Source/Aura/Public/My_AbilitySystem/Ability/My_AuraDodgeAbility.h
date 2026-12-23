@@ -58,6 +58,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "My_Ability|Dodge|Move")
 	float DodgeDistance = 300.f;
 
+	/** 占位位移速度（cm/s）：跟 DodgeDistance 分开配 —— 速度决定"冲出去"的手感，
+	 *  i-frame 窗口由 ActiveTime 决定，两者不要绑死。0 = 退回 DodgeDistance / ActiveTime */
+	UPROPERTY(EditDefaultsOnly, Category = "My_Ability|Dodge|Move")
+	float DodgeSpeed = 1600.f;
+
 	/** 闪避蒙太奇：时长 = Startup + Active + Recovery，带 Root Motion + Motion Warping Notify State。
 	 *  留空则退回 LaunchCharacter 占位位移 */
 	UPROPERTY(EditDefaultsOnly, Category = "My_Ability|Dodge|Move")

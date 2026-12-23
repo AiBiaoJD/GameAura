@@ -18,7 +18,15 @@ void UMy_AuraTimelineAbility::StartTimeline()
 	if (World == nullptr) return;
 
 	FTimerManager& TimerManager = World->GetTimerManager();
-	TimerManager.SetTimer(ActiveBeginTimer, this, &UMy_AuraTimelineAbility::HandleActiveBegin, StartupTime, false);
+	// 前摇为 0：当场生效，别等下一帧的 Timer（闪避无敌帧要「按下即生效」）
+	if (StartupTime > 0.f)
+	{
+		TimerManager.SetTimer(ActiveBeginTimer, this, &UMy_AuraTimelineAbility::HandleActiveBegin, StartupTime, false);
+	}
+	else
+	{
+		HandleActiveBegin();
+	}
 	TimerManager.SetTimer(CancelWindowTimer, this, &UMy_AuraTimelineAbility::HandleCancelWindowOpen, CancelWindowTime, false);
 	TimerManager.SetTimer(EndTimer, this, &UMy_AuraTimelineAbility::HandleTimelineFinished, GetTotalTimelineTime(), false);
 }
