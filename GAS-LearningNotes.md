@@ -22325,3 +22325,71 @@ Static Cue 定位是**无状态、纯表现**，所以把「有跨帧状态的�
 ## 123.8 一句话总结
 
 > **子弹时间在本地客户端做（世界 0.3 + 本地玩家 Custom 3.3333 + 按世界倍率折算的 0.075s Timer），只碰本地预测角色所以不橡皮筋，ListenServer 主机端不做是合理取舍；Static Cue 的 `OnExecute` 是 C++ `const`（存不了任何成员变量）且 `GetWorld()` 只在 `OnExecute` 调用栈内有效（Timer 回调里为 null），所以带跨帧状态的逻辑必须放到真正的 Actor（这里是 PlayerController）上，Custom Event 只能建在 EventGraph；纯函数要 Pure + Const 同时勾。**
+
+## 124. 完美闪避视听反馈闭环收尾（后处理暗角 + Niagara 拖尾迭代复盘 + 单帧/窗口判定辨析）
+
+## 124.1 这一章做了什么
+
+- 把完美闪避的视听反馈链补齐：音效（`SFX_PerfectDodge_Layer`）+ 本地子弹时间（世界 0.3 + 本地玩家 Custom 3.3333，放 `MY_BP_AuraController`）+ 后处理材质暗角/冷色调（`AddOrUpdateBlendable` / `RemoveBlendable`，慢动作开始加、Timer 回调里移除）+ GameplayCue 触发 Niagara 拖尾 `NS_PerfectDodgeTrail`。
+- Cue（`My_GC_PerfectDodge`）里用 `Spawn System at Location` 生成系统资产（**Niagara System 才能直接 Spawn，Emitter 资产不能单独生成到世界**），勾 `bAutoDestroy` / `bAutoActivate` 防残留；`Location` / `Rotation` 由 `Parameters` 算出。
+- 拖尾形态经历了多轮迭代（Ribbon 光带 → Velocity Aligned 光丝扇面 → M_SoulGlow 圆点 Box → 负 X 反甩 → A-B 中点正向流 → 柔光圆/细线调整），最终**保留一版可用的拖尾收工，不再在粒子参数上死磕**。本章把踩过的确定性原理沉淀下来，美术参数细节不再追。
+
+## 124.2 贴图 / UV / 材质 / 特效的关系 & 5.2 Additive 的真实公式（源码核实）
+
+- 分工一句话：**贴图（Texture）是静态像素颜色表；UV 是表面/面片上每个像素查贴图的坐标（0~1）；材质（Material）是对每个像素算一次的数学公式（用 `Texture Sample` 查贴图，用 `Particle Color` 读粒子数据）；特效（Niagara）负责生成/移动一堆小面片（或条带），每个面片套上材质去渲染。**
+- 为什么粒子爆炸不是一出生就贴上爆炸图：模拟线程先算完这一帧粒子的位置/寿命/尺寸/颜色，渲染器（Sprite / Ribbon Renderer）再按这份数据把面片摆到对应世界位置并交给材质画像素。
+
+- **纠错记录：UE 5.2 里 Additive 的 `Opacity` 引脚也是亮白激活的**，不是灰的。
+  - 源码依据 1：`Material.cpp` 的 `IsPropertyActive_Internal` 里 `MP_Opacity` 的 Active 条件是 `(bIsTranslucentBlendMode && !IsModulateBlendMode(BlendMode)) || ...`，5.2 中 Additive 属于 Translucent BlendMode，所以 `Opacity` 保持激活（刚改 Blend Mode 没点 `Apply` 时引脚颜色是旧的，点 `Apply` 才刷新）。
+  - 源码依据 2：`BasePassPixelShader.usf` 的 Additive 分支：`Out.MRT[0] = half4(Color * Fogging.a * Opacity, 0.0f);` → **屏幕最终色 = 背景 + (Emissive Color × Opacity)**。
+  - 所以 Opacity 在 Additive 下是**亮度缩放器**，不是普通半透明遮挡；粒子黑色部分 `+0` 不改变背景（黑=透明），不需要连 Opacity 也能靠颜色黑隐。
+  - **淡出两种写法二选一**：① `Opacity` 留空（默认 1.0），把 `Particle Color.A` 乘进 `Emissive Color`（推荐）；② `Emissive` 不乘 A，`Particle Color.A` 单独连 `Opacity`。两边同时用会算成 α² 导致中段过暗；`Opacity` 是单通道标量，绝不能把 `Particle Color` 的 `RGBA`（float4）直接连进去。
+
+## 124.3 Niagara 编辑器（5.2）实测结论
+
+- **加发射器入口**：在 `System Overview` 网格空白处按 **`E`** 或右键 `Add Emitter...`（不是左上 `Parameters` 面板，那是属性查看器）。
+- **不要选 `Create an empty emitter`**：源码 `NiagaraSystemViewModel.cpp` 的 `AddEmptyEmitter` 创建的是零模块、零渲染器的空壳（没有 `Initialize Particle`、没有 `Particle State` 寿命销毁、没有 `Solve Forces and Velocity` 速度积分，粒子不动也不会死）。要用模板选 **`Fountain`**（自带完整出生/寿命/速度/渲染栈，不用即可禁用某模块但别删 `Solve Forces and Velocity` 和 `Particle State`）。
+- **5.2 参数名对齐**：
+  - `Initialize Particle`（V2）里**没有初速度设置**，初速度只由 `Add Velocity` 模块写（`Velocity Mode` = `Linear` / `From Point` / `In Cone`；`Rotation Coordinate = Local` 表示按发射器本地坐标旋转速度向量）。
+  - `Sprite Size Mode` 下拉里固定非等比宽高叫 **`Non-Uniform`**（不是旧名 `Custom`），随机非等比是 `Random Non-Uniform`；选 `Non-Uniform` 后生效的是 **`Sprite Size`（X/Y）**，改 `Uniform Sprite Size` 不生效。
+  - `Shape Location` 选 **`Box / Plane`** + `Box / Plane Mode = Box`：尺寸参数是 **`Box Size`**；`Box Midpoint` 默认 `(0.5, 0.5, 0.5)` 是盒内相对比例位置，**不是厘米偏移**（往上抬盒子用蓝图生成 `Location` 的 Z 或模块 `Offset`）。
+  - 堆栈自上而下执行：橙色 Emitter 组管发射器本身，绿色 `Particle Spawn` 出生时跑一次、`Particle Update` 每帧每颗粒子跑（力模块必须在 `Solve Forces and Velocity` **上面**才生效），红色 `Render` 放渲染器。
+- **材质长相决定粒子长相（连踩三个材质坑）**：
+  - `M_SoulGlow` 内部是 `SphereMask` + `TwoSidedSign` 等做的球体边缘光，贴在普通粒子上画出来是一弯一弯的**月牙形边缘光**，不是圆点。
+  - `M_DodgeTrail` 只连 `Particle Color × Constant` 不接贴图/遮罩时，输出的是**纯色无柔边方块**（方形硬边）。在材质里搜 `Distance` 容易误搜到距离场算子 `DistanceField_Union`；算 UV 离中心距离应写 `Length(TexCoord - 0.5)`，再 `×2 → OneMinus → Saturate`（Saturate 防四角负数在 Additive 下吸黑背景）。注意改完材质要点 `Apply` 再 `Ctrl+S`，否则 uasset 里根本没存上遮罩节点。
+  - `M_Spark`（`Assets/Effects/Shared/M_Spark`）只有 `TextureSample(sparkle_01) × ParticleColor` 且为 Additive，自带火花贴图柔边，不需要手连节点，配 `Velocity Aligned` 拉伸比纯色材质更接近柔和细线。
+
+## 124.4 子弹时间下 Niagara 的 Custom Time Dilation
+
+- Niagara 组件默认跟随世界时间：`Set Global Time Dilation(0.3)` 会让粒子的 `DeltaSeconds` 也乘 0.3，原本 0.22s 的寿命在屏幕上要飘 `0.22 ÷ 0.3 ≈ 0.73s`，拖尾显得慢吞吞。
+- 解法：`UNiagaraComponent` 自带 `SetCustomTimeDilation(float Dilation = 1.0f)`（`NiagaraComponent.h:293`），只缩放这一个组件的时间步长，且 `Dilation != 1.0` 时自动开启 Solo 模式不影响别的 Niagara 组件。
+- **必须接在 `Branch(ShouldApplyBulletTimeLocally)` 的 `True` 分支里**：True 分支（世界被调慢 0.3）设 `3.3333`（0.3 × 3.3333 ≈ 1.0 恢复正常速度）；False 分支不接（默认 1.0）。**如果串在 Branch 前面的主干道上**，没开慢放的一端会 3.33 倍速播放，寿命 0.65s 直接缩成 0.2s 一闪就没。
+- const 避坑：`OnExecute` 是 const 不能 `Promote to Variable` 存 `Return Value`，直接从 `Spawn System at Location` 的 `Return Value` 拉线穿过 Branch 连到 `Set Custom Time Dilation` 的 Target 即可（蓝图数据引脚可以跨分支直接连线）。
+
+## 124.5 拖尾「方向怪、像喷气、像平面」的代码时序根因（重要复盘）
+
+- **C++ 位移和 Cue 触发不在同一时刻**：`My_AuraDodgeAbility::ActivateAbility` 一按下就执行 `ApplyDisplacement`（`DodgeSpeed=1600`、距离 300cm 约 0.19s 滚完；若有 Montage 走 Motion Warping），而完美闪避 Cue 是在敌人伤害命中无敌帧、由 `My_ExeCalc_Damage`（`My_State.Invulnerable` + `My_State.Dodging` 同时存在时发 `My_Event.PerfectDodge`）或近战擦身圈触发时才 `ExecuteGameplayCue`——**等 Cue 执行时人物位移早已结束、人已经站在终点不动了**。紧贴哥布林时角色胶囊体还会被碰撞挡住根本挪不动。
+- 因此在「人已经站定」的前提下做拖尾会出现几种固定错觉：
+  - 生成在旧起点 `DodgeStartLocation`（哥布林脚边）+ 沿 `+Normal` 往前冲 → 像从哥布林那扔一根棒子穿过人往前飞；
+  - 生成在当前位置 + 沿 `-Normal`（负 X）高速甩 → 当 `Normal` 朝左上方时 `-Normal` 朝右下方哥布林，看着像「人从背后往哥布林方向喷气」；
+  - 局部 Z 太薄（例如高度只有 90cm、中心在离地 50cm → 只覆盖离地 5~95cm 大腿段）且 Z 初速≈0 → 粒子锁在水平切片里移动，俯视角下看就是一张平面薄饼；
+  - `Drag` 太大（如 10）配小初速 → 线性阻尼总行程 ≈ `v0 / Drag`，粒子一生只移动十几厘米（屏幕几像素），视觉上完全不动。
+- **工种认知（今晚最大的收获）**：特效（VFX）在游戏公司本来就是独立专业工种，吃材质/贴图知识和配色、节奏、疏密审美。客户端程序在特效上的职责边界是：**用 GameplayCue 把特效在各端正确触发出来、把位置/方向/距离等参数传对、生命周期管好（bAutoDestroy）、跟慢动作/后处理/音效串成反馈链**。粒子美术本身优先用现成 VFX 包微调，求职 demo 不要拿自己的短板去跟专职美术拼参数。
+
+## 124.6 完美闪避难触发：单帧判定 vs 窗口判定 vs Sweep（扫掠）
+
+- **当前工程真实实现**：
+  - 敌人近战 `My_GA_MeleeAttack`（继承 `My_AuraMelleAttack`）在蒙太奇触发的**单个时刻**，用 `GetLivePlayersWithRadius`（`My_AuraAbilitySystemLibrary.cpp` 底层是 `World->OverlapMultiByObjectType(MakeSphere(Radius))` 静态球重叠，不是 Sweep）做一次性查询：内圈 `Hit Radius` 走 `ApplyDamageEffect` 扣血，外圈 `Perfect Dodge Radius` 配合 `My_State.Invulnerable` / `My_State.Dodging` 判定完美闪避。
+  - 玩家闪避无敌帧：`StartupTime`（BP 已覆盖为按下即生效）结束后 `OnActiveBegin` 挂 `Invulnerable` GE，持续 `ActiveTime`（C++ `My_AuraTimelineAbility.h` 默认 `0.30f`）；`My_State.Dodging` 是 GA 的 `ActivationOwnedTags`，整段技能激活期间存在。
+- **为什么自己操作也觉得难触发**：
+  1. **判定只有一个瞬间且是静态球重叠**：敌人动画挥半天，但只有那一瞬拍一张球形快照。而闪避位移 300cm，如果那一瞬你已经滚出了判定半径（哪怕无敌帧还开着），`Overlap` 根本查不到你 → 完美闪避不触发！只有贴身没挪多远时才容易中。
+  2. **无敌帧窗口和敌人伤害帧没对齐**：玩家纯靠看抬手动画猜下落点，没有明显预警，卡不准那 0.3s。
+- **三个概念分清楚（别混）**：
+  - **`AnimNotify`（单帧通知）**：时间轴上的一个点，那一帧执行一次。
+  - **`AnimNotifyState`（区间通知 / 攻击窗口）**：时间轴上的一段横条（`NotifyBegin` ~ `NotifyEnd`，比如持续 0.15~0.2s），在区间内每个 Tick 都执行逻辑——**这就是「不是一帧判断，而是给一个特定窗口判断」对应的标准 UE 机制**。
+  - **`Sweep`（扫掠）**：指几何检测方式（如 `SweepMultiByChannel`），把碰撞体从「上一帧位置」连续扫到「当前帧位置」，防止挥刀太快一帧穿过目标（隧道漏检）。**窗口决定「测多久」，Sweep 决定「怎么测才不断线」**，两者可以一起用也可以只用窗口。
+- **明天代码侧改法（逻辑由自己写）**：把敌人单帧判定改为短攻击窗口（`AnimNotifyState` 或 `Set Timer by Event` 每 0.05s 一次共持续 0.15~0.2s，配合已命中的 `HasHitTarget` 数组去重，保证一次挥砍只结算一次伤害），并适度放大 `Perfect Dodge Radius`（比如比 `Hit Radius` 大一圈）+ 保持 `StartupTime = 0`、`ActiveTime` 0.3~0.35 之间调手感。这比改蒙太奇美术动画有效得多。
+
+## 124.7 一句话总结
+
+> **完美闪避反馈链（Cue 驱动音效 + 本地子弹时间 + 后处理 Blendable 暗角 + Niagara Spawn）在工程上已经闭环；拖尾反复显丑的根因是「Cue 触发时人物位移早已结束」，而 Additive 材质公式是 `背景 + Emissive × Opacity`、Niagara 在子弹时间里要靠 `SetCustomTimeDilation(3.3333)` 放在本地慢放 True 分支里才能避免慢飘/瞬没；完美闪避手感难按的主因是敌人伤害只在单帧做静态球形 Overlap，闪避一滚出半径就查不到人，正解是代码上改成短攻击窗口（`AnimNotifyState`/定时多次检测 + 去重）而非死磕蒙太奇单帧。**
