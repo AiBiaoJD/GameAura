@@ -22393,3 +22393,92 @@ Static Cue 定位是**无状态、纯表现**，所以把「有跨帧状态的�
 ## 124.7 一句话总结
 
 > **完美闪避反馈链（Cue 驱动音效 + 本地子弹时间 + 后处理 Blendable 暗角 + Niagara Spawn）在工程上已经闭环；拖尾反复显丑的根因是「Cue 触发时人物位移早已结束」，而 Additive 材质公式是 `背景 + Emissive × Opacity`、Niagara 在子弹时间里要靠 `SetCustomTimeDilation(3.3333)` 放在本地慢放 True 分支里才能避免慢飘/瞬没；完美闪避手感难按的主因是敌人伤害只在单帧做静态球形 Overlap，闪避一滚出半径就查不到人，正解是代码上改成短攻击窗口（`AnimNotifyState`/定时多次检测 + 去重）而非死磕蒙太奇单帧。**
+
+## 125. 完美闪避手感定版（外圈断线根因 + 掉血拦截）与近战/受击/求职路线图
+
+## 125.1 完美闪避 2~3 成命中率的断线根因与最终可用原型
+
+- **头号根因（解析 `My_GA_MeleeAttack.uasset` 内联 Pin 实锤）**：外圈 `Perfect Dodge Radius = 300` 支路的 `Send Gameplay Event to Actor` 的 `Actor` 输入引脚**根本没连线（空对象）**。引擎 `UAbilitySystemBlueprintLibrary::SendGameplayEventToActor` 第一行 `if (::IsValid(Actor))` 为 false 直接静默返回，不发事件也不报错——所以 3 米外圈从建好那天起触发次数就是 **0**。补上 `For Each Loop` 的 `Array Element` → `Actor` 后外圈立刻生效。
+- **修通后立刻变 10/10 无脑的根因**：修通前只靠内圈 50cm 球在单帧 `My_AN_MontageEvent` 上触发（10 次中 2~3 次）；修通外圈后又挂上循环 Timer，此时：
+  1. 资产里实际 `Active Time = 0.38s`（不是 C++ 默认 0.30），决定 `My_State.Invulnerable` Tag 存活 0.38s；外圈 `Branch` 只查这个 Tag，加上往后 0.18s 窗口，按键有效容错是 `[T-0.34s, T+0.16s]` ≈ **0.50s**；
+  2. 外圈半径 300cm（直径 6m）远大于内圈 50cm（半径 0.5m），站在刀本来打不到的外圈位置按一下 Shift 也白送完美闪避；
+  3. 由此暴露两个补丁 bug：**无敌挡住伤害也飙血**（内圈 `ApplyDamageEffect` 后无条件 `Set Has Hit Target = true`）、**T 帧掉血后补按 Shift 也触发完美闪避**（外圈窗口在 T 之后跑，后挂上的无敌 Tag 被后续 tick 扫到）。
+- **最终可用原型（纯蓝图改 `My_GA_MeleeAttack` + `My_GA_Dodge`，用户实测反馈「还行」）**：
+  - `My_GA_Dodge` Class Defaults：`Startup Time = 0`、`Active Time = 0.22`（覆盖后无敌 GE 持续 0.22s）。
+  - `My_GA_MeleeAttack` Class Defaults：`Hit Radius = 50`、`Perfect Dodge Radius = 180`。
+  - `Sequence` 只保留两个口（`Sequence` 同步先跑完 `Then 0` 整条链再跑 `Then 1`）：
+    - `Then 0`（内圈伤害只判一次）：矛尖 50cm 球 → `ForEachLoop` → `IsNotFriend` → `ApplyDamageEffect` → 新增 `Branch(目标 ASC HasMatchingGameplayTag(My_State.Invulnerable))`，只把 **`False`** 接到原 `Set Has Hit Target = true`；`Completed` 后原 `Branch(Has Hit Target)` 为 True 才播 `GameplayCue.My_MeleeImpact`。注意 `ApplyDamageEffect` 本身不能跳过（内圈无敌分支还靠它触发 ExecCalc 完美闪避事件）。
+    - `Then 1`（启动完美闪避窗口 Timer）：`Has Authority (True)` → `Branch(Has Hit Target)` 只把 **`False`** 往后接 → 第一个 `Set Timer by Function Name`（`Function Name = OnPerfectDodgeWindowTick`、`Time = 0.02`、`Looping = true`）→ 串第二个 `Set Timer by Function Name`（`Function Name = StopPerfectDodgeWindow`、`Time = 0.11`、`Looping = false`，避开 0.10 与 0.02 倍数同帧撞车，干净产生 0.02/0.04/0.06/0.08/0.10 共 5 次采样）。
+  - 自定义事件 `OnPerfectDodgeWindowTick`：执行引脚**只**连外圈 `GetLivePlayersWithRadius`（`PerfectDodgeRadius`）的 `execute` → `ForEachLoop` → `Dodging AND Invulnerable` → `SendGameplayEventToActor`（`Actor` 连 `Array Element`）。绝不循环内圈伤害，避免 0.2s 内连扣多次血。
+  - 自定义事件 `StopPerfectDodgeWindow`：放一个 `Clear Timer by Function Name`（`Object` 不连默认 self、`Function Name = OnPerfectDodgeWindowTick`）。
+  - 重写 `On End Ability`（`Functions → Override → On End Ability`，不是 `End Ability`）：里面调 `Clear Timer by Function Name`（同上）。`Parent` 没连没问题——引擎 `GameplayAbility.h` 里 `K2_OnEndAbility` 是 `BlueprintImplementableEvent`，没有 C++ 父级函数体。`Has Authority` 在这里保留作判定归服务器的保险（`SendGameplayEventToActor` 不是 RPC，在哪台机器调只发给哪台机器的 ASC）。
+
+## 125.2 工业近战判定：AnimNotifyState 窗口 + Sweep + AlreadyHitActors
+
+- **为什么一帧 16ms 也会漏刀（隧道效应 Tunneling）**：一帧虽短，但 2m 长矛发力转半圈约 0.1s（6 帧），矛尖走过的弧长 `2m × π ≈ 6.3m`，平均每帧跳约 **1 米**（速度约 60m/s ≈ 216km/h），超过角色胶囊直径（约 0.8m）。两帧各自拍球形快照（Overlap）都没罩住人，但中间刀弧穿身而过，且漏判**静默不报错**。`Overlap` 是拍照片，`Sweep` 是把碰撞体从上帧位置扫到这帧位置「拖一条走廊」。
+- **`AnimNotify` vs `AnimNotifyState` vs `Sweep`**：
+  - `AnimNotify`（点通知）：时间轴一个点，响一次（`My_AN_MontageEvent`）。
+  - `AnimNotifyState`（区间状态）：时间轴上一根绿条，进条 `Received_NotifyBegin`、期间每帧 `Received_NotifyTick`、出条或蒙太奇被打断时 `Received_NotifyEnd`（自带打断收尾）。
+  - `Sweep`（扫掠）：不是「扇形函数」。大刀横扫的扇面形状是刀身在 0.12s 内连续扫过的轨迹走廊拼出来的包络；直刺则是一条向前直线走廊，非常适合矛尖小球的 Sweep。
+- **工业近战通用结构**：
+  1. `NotifyBegin`：清空本刀已命中名单 `AlreadyHitActors`，记录刀起点位置 `LastLoc`；
+  2. `NotifyTick`（每帧）：从 `LastLoc` 到当前刀位置做武器 Sweep → 过滤敌我（`IsNotFriend`）和 `AlreadyHitActors` → 调 `ApplyDamageEffect` → 加入名单并更新 `LastLoc`（**不记名单会在 0.12s 里一刀扣 7 次血**）；
+  3. 真正改属性伤害包 `Has Authority` 只在服务器执行。
+- **`AnimNotifyState` 铁律（引擎源码 `AnimNotifyState.h:18` 证实）**：类声明为 `const`、三个 `Received_Notify*` 事件也是 `const`——多个角色同时播放同一蒙太奇时**共享同一个 NotifyState 对象**。绝不能把 `LastLoc` 或 `AlreadyHitActors` 存在 NotifyState 成员变量里（两只哥布林同屏会互相覆盖），必须存在每只角色自己的组件或 GA 实例上。
+- **为什么工业管道下完美闪避更好按又不容易假**：判定时机由「刀真正碰到玩家身体的那一瞬间」决定，而不是固定的 T 帧。玩家滚出了刀路 → 刀没碰到他，属于普通成功闪避（不掉血也不弹完美特效）；刀碰到他那瞬有无敌 Tag → 触发完美闪避；刀没碰到他前他没无敌掉血 → 立即进 `AlreadyHitActors`，本刀不再碰他，掉血后补按 Shift 天然无效。
+
+## 125.3 GAS 伤害计算与表现分离（别把 Cue、GE、ExecCalc 混一起）
+
+- 四个概念各管一件事：
+  1. `ApplyDamageEffect`：**不是引擎内置函数**，是项目自己在 `My_AuraAbilitySystemLibrary.cpp` 封装的投递工具（造 Spec、填 SetByCaller、调 `ApplyGameplayEffectSpecToSelf`），本身不算公式也不播特效。
+  2. `ExecCalc`（`My_ExeCalc_Damage`）：**算盘**。只做属性计算、往 `OutExecutionOutput` 写 `IncomingDamage`、或在无敌分支早退并发 `HandleGameplayEvent(My_Event.PerfectDodge)`（**逻辑事件不是 Cue**，不含任何粒子/音效代码）。暴击和格挡也是在这里用 `SetIsCriticalHit` / `SetIsBlockedHit` 往 `EffectContext` 塞布尔标记。
+  3. `AttributeSet::HandleIncomingDamage`（`My_AuraAttributeSet.cpp`，在 `PostGameplayEffectExecute` 中当属性为 `IncomingDamage` 时调用）：第一关 `LocalIncomingDamage > 0.f`（无敌早退根本进不来），通过后扣血、死亡调 `Die`、非致命 `TryActivateAbilitiesByTag(My_EffectGranted_HitReact)` 激活受击 GA、击退，最后读 `bBlock`/`bCritical` 调 `ShowDamageText` 跳字。
+  4. `Cue`（GameplayCue，特效音效专用）：**演员/特效师**，只播粒子声音不改血量。完美闪避的拖尾 Cue 依然是玩家的闪避 GA（`My_AuraDodgeAbility::OnPerfectDodgeEvent`）接住 GameplayEvent 后播的——GA 依然管专属表现，只是 `ExecCalc` 用事件传话筒解耦。
+
+## 125.4 时间轴 GA 状态机与 IASA / 输入缓冲的真实关系（精读自研代码）
+
+- **GA 状态机是什么**：技能生命周期分阶段、每个阶段只干特定事、满足条件切换或结束。本项目的 `UMy_AuraTimelineAbility` 就是 Timer 驱动的状态机：顺序 `Startup → Active（OnActiveBegin 挂无敌）→ Recovery`，外加三条离开路径（外部打断 `OnMontageInterrupted`、IASA 后被新技能接走 `HandleOtherAbilityActivated`、总长 Timer 自然结束 `HandleTimelineFinished`），三条路统一收口到 `EndAbility`（`StopTimeline` 清全部 Timer 和回调 + `OnTimelineCleanup` 摘无敌 GE），杜绝中途打断残留永久无敌。
+- **IASA（取消窗口）与输入缓冲是两回事，但配合工作**：
+  - IASA 到点 `HandleCancelWindowOpen` 调 `SetShouldBlockOtherAbilities(false)` 撤掉 `BlockAbilitiesWithTag`（本工程 `My_GA_Dodge` 里配的是火球/爆裂/奥术碎片三个技能）的封锁，并挂 `ASC->AbilityActivatedCallbacks`：一旦有新技能激活就 `FinishTimeline(true)` 让位结束。
+  - 输入缓冲（`My_AuraAbilitySystemComponent.cpp`）：只要技能勾了 `bEnableInputBuffer`（默认 false，闪避 C++ 里开了 true），**按下瞬间（Pressed）就写入 `BufferedInputTag` 和 `Now + 0.15s` 过期时间**（不管 IASA 开没开）；按住期间 `Held` 每帧 `TryActivateAbility`；**松开（Released）不清缓冲**，由 `TickComponent` 在未过期前每帧 `TryActivateAbility`（要求 `!AbilitySpec.IsActive()`）。
+  - 为什么「看起来 IASA 之后才能放出缓冲技能」：因为 IASA 前缓冲每帧重试一直被 `BlockAbilitiesWithTag`（或被 `IsActive()` / `ActivationOwnedTags` 的 `Dodging` Tag）挡住返回 false；IASA 撤掉封锁那一帧后的第一次重试立刻成功，随后回调让当前闪避 GA 让位结束。按得比 IASA 开启早超过 0.15s 则缓冲已过期作废。
+- **不等式坑（改完 `Active Time` 后暴露）**：必须满足 `Startup + Active <= CancelWindowTime < Startup + Active + Recovery`（总长）。今晚把 `Active Time` 改成 0.22 后总长变成 `0.37s`，而 `Cancel Window Time` 还是 `0.4s`——`EndTimer` 在 0.37s 先触发结束技能，`StopTimeline` 会把 0.40s 的 `CancelWindowTimer` 清掉，导致 `HandleCancelWindowOpen` 永不执行。**明天改 `Cancel Window Time = 0.3` 修正**。
+
+## 125.5 记下的后续重构欠账与受击冲击力备忘（封版前不擅动）
+
+- **用户亲口确认「现在先记住，后面再改」的两处不合理**：
+  1. 飙血 `GameplayCue.My_MeleeImpact` 不该由敌人近战 GA 手动判 `Has Hit Target` 播，后续挪到 `My_AuraAttributeSet::HandleIncomingDamage` 的 `LocalIncomingDamage > 0` 分支（或受击 GA）触发，届时删掉 `Has Hit Target` 变量；
+  2. 完美闪避判定与一堆 `Set Timer by Function Name` 不该塞在每个敌人近战 GA 里，后续改为统一近战命中管道（短窗口真实 Overlap/Sweep + 本刀 `HitActors` 去重），统一走 `ExecCalc` 按 Tag 分流（精准格挡 `ParryWindow` → 闪避无敌 → 普通扣血）。代码放基类（C++ `UMy_AuraMelleAttack` 目前为空壳，或蓝图子类继承只改默认值/重写 `GetAttackMontage`），禁止每个 GA 复制粘贴。
+- **受击冲击力系统（Poise / PoiseDamage / SuperArmor）**：攻击带削韧值、受击方有韧性或霸体帧。轻攻击冲击不够不打断动作（Boss 颤动但不还手停招，可用 Additive 局部骨骼抖动或材质闪白表现）；重攻击削韧够才激活受击硬直 GA；只狼核心另有 `Posture` 架势条打满 → 破防 → 处决。
+  - 当前项目封版前只做极简轻重分级（30~60 分钟）：加 `ImpactDamage` → 照 `SetIsCriticalHit` 模式经 `EffectContext` 传给 `HandleIncomingDamage` → Boss（Actor Tag `Boss`）或霸体目标 `ImpactDamage < 阈值` 时跳过 `HitReact` 激活，保留掉血跳字。方向受击（Dot 前后 / Cross 左右 → 4 向 BlendSpace）和架势条留给后续/独立游戏。
+
+## 125.6 个人求职定位与 1~2 月总任务路线（结合真实背景制定）
+
+- **现实背景与定位**：华科计算机 2022 届本科（985 硬底牌）+ 成都维塔士实习大半年；2023 年中后约 3 年半空窗（主播探索/学 C++ 未求职）。主攻 **UE 客户端（战斗 / Gameplay / GAS 方向）**，学的 GAS、状态机、网络预测、判定都属于核心客户端方向。当前项目自定义 `My_` C++ 约 1.5 万行（144 个文件），底子够投，短板在视觉卖相与 3 分钟演示高潮。
+- **AI 与行业认知**：「一句话生成游戏」替代不了需要网络同步、多资产联调和线上兜底的商业战斗客户端岗位；AI 是自己的生产力杠杆，不会用 AI 的纯搬运工才危险。真正要对抗的是「空窗期继续变长 + 一直准备不投递」。
+- **投递策略（A/B/C 三档 + 内推破机筛，严禁编造工作经历）**：
+  - A 档（上岸主力）：游戏研发外包 / 驻场开发岗（含维塔士系、驻场大厂外包），对空窗容忍度高，用 1~2 年商业履历洗白 gap 后再跳槽；
+  - B 档（重点争取）：中型自研团队、独立游戏工作室、微信/抖音小游戏研发（成都、广州、深圳、武汉等）；
+  - C 档（顺手投）：大厂正式初级岗，不当唯一指望。
+  - 内推：找华科 2022 届同学（手里有内推码且有奖金）和维塔士前同事/mentor，发 90 秒作品视频内推，直接绕过 HR 空窗机筛。
+  - 空窗期话术：坦诚承认当年方向摇摆、短暂做过直播，落点在「近一年多确定做游戏客户端并独立完成了这套 GAS 项目，现在稳定想做程序」，30 秒说完拉回技术。
+- **1 月总任务（封版 → 首批投递 → 拿面试练手 → 边面边补八股）**：
+  1. **1/1~1/3（收尾缓冲，12/31 已封版）**：检查仓库可编译、打 Windows 包测试跑通、B 站视频/网盘链接与简历最终校对；
+  2. **1/4 那一周（关键节点：不等 1 月中，立刻投第一批）**：投递第一批 30~50 份（专挑 A 档外包和 B 档非首选中型公司当免费模拟考），同步联系内推；开始准备 C++ 基础（多态/STL/移动语义/智能指针）与网络同步八股；
+  3. **1 月中下旬（面试复盘驱动迭代）**：每面完一场记录被问倒的题和 gap 追问，每周复盘补漏；GAS 八股结合自己项目讲（ExecCalc、GameplayCue 复制、InstancingPolicy、预测回滚）；Demo 只修阻断性 Bug 或补 1 个面试官普遍提到的核心点，不再大改架构。
+- **2 月总任务（春招高峰冲刺 +  Offer 抉择）**：
+  1. 春节后（2 月中下旬~3 月初）是春招与社招 HC 释放高峰：加大内推与投递密度（每周新增 50~100 次有效投递），重点投复工后新放出的 B 档中型自研岗和外包驻场岗；
+  2. 面试表现专项训练：能白板画 GAS 数据流图（GA→GE→ExecCalc→AttributeSet→Cue）、讲清自己闪避/子弹时间/联机存档的实现取舍；可针对性补 2~3 天算法高频题（链表/二叉树/字符串，若目标公司考笔试）；
+  3. 拿到外包或中小自研 offer 后理性评估：以「先回行业积累商业履历、洗掉 gap」为第一优先，除非手头已有更合适的中型自研 offer，不为了虚无的大厂幻想继续空耗。
+
+## 125.7 明天（12/26）任务清单
+
+1. 参数小修（10 分钟）：`My_GA_Dodge` 的 `Cancel Window Time` 改为 `0.3`，Compile + Save。
+2. 闪避动画限时试水（2 小时硬上限）：Mixamo 或免费包找 Roll/Dash 蒙太奇配进 `DodgeMontage`；若超 2 小时或 Motion Warp / 无敌时长出问题，立刻清回 `None` 回退现有手感。
+3. 主任务：搭 Boss 竞技场（2~3 小时）——现有地图圈平地，放一个放大 1.5 倍并打 Actor Tag `Boss` 的哥布林当 Boss，配 Boss 血条，先给 2 招（轻攻击 + 抬手明显慢的重劈）能正常打能躲。
+4. 求职准备（30 分钟）：列出 5 个华科同学 + 2 个维塔士前同事/mentor 的联系名单。
+5. 红线：23:30 前收工睡觉，不做背包商店、不重构近战 Timer、不熬夜刷 B 站。
+
+## 125.8 一句话总结
+
+> **完美闪避此前极难触发的首因是外圈 `Send Gameplay Event to Actor` 的 `Actor` 断线导致 300cm 圈从未生效、全靠 50cm 内圈单帧碰运气；修好断线后通过「`Has Hit Target` 只在目标非无敌时才置真 + 外圈 Timer 只在未掉血时启动 + `Active Time=0.22` 与外圈 180cm 圈」定版了可接受手感，但这套放在敌人近战 GA 里的 Timer 只是原型补丁，后续应重构为「刀身窗口真实命中 + `HitActors` 去重 + `ExecCalc` 按 Tag 统一分流闪避/弹反」，飙血也应归还到 `AttributeSet` 真扣血后处理；求职上按 12/31 封版冲刺 Boss 战与格挡演示，1 月第一周就用外包/中小自研练手首批投递并靠内推绕过空窗机筛。**
