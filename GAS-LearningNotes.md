@@ -22482,3 +22482,47 @@ Static Cue 定位是**无状态、纯表现**，所以把「有跨帧状态的�
 ## 125.8 一句话总结
 
 > **完美闪避此前极难触发的首因是外圈 `Send Gameplay Event to Actor` 的 `Actor` 断线导致 300cm 圈从未生效、全靠 50cm 内圈单帧碰运气；修好断线后通过「`Has Hit Target` 只在目标非无敌时才置真 + 外圈 Timer 只在未掉血时启动 + `Active Time=0.22` 与外圈 180cm 圈」定版了可接受手感，但这套放在敌人近战 GA 里的 Timer 只是原型补丁，后续应重构为「刀身窗口真实命中 + `HitActors` 去重 + `ExecCalc` 按 Tag 统一分流闪避/弹反」，飙血也应归还到 `AttributeSet` 真扣血后处理；求职上按 12/31 封版冲刺 Boss 战与格挡演示，1 月第一周就用外包/中小自研练手首批投递并靠内推绕过空窗机筛。**
+
+## 126 联机收尾：双人飙血误判、完美闪避 GC 本地化、Debuff 动态 GE 与闪避时间轴定版
+
+## 126.1 Listen Server 两人「完美闪避仍飙血」不是网络 bug，是布尔语义问题
+
+- **现象**：Standalone 正常（被打中飙血、之后完美闪避不飙）；Listen Server（主机/客户端）被打中飙血一次后，再完美闪避（无伤害、无跳字）仍然飙血。
+- **根因**：`Has Hit Target` 是「这一刀有没有打到**任何人**」，不是「有没有打到你」。PIE 两人都站在哥布林 50cm 内圈里 → 你闪避（`Invulnerable=True` 不置位），另一个窗口的角色没动被打中（`False` → `Set Has Hit Target = true`）→ `Completed → Branch(Has Hit Target)` → `ExecuteGameplayCueWithParams`；服务器调 Execute 会 NetMulticast 给所有端 → 两边一起飙血。
+- **为什么看不到跳字**：`ShowDamageText` 发给**被打中的人自己的 Controller**（`My_AuraAttributeSet.cpp:339` `TargetCharacter->Controller`），另一个窗口的角色掉血/跳字只在他那个窗口显示。
+- **同源的坑**：`Then 1` 的 `Branch(Has Hit Target)` 也吃这颗布尔 → 一人被打中时，另一人的外圈完美闪避窗口不会开。
+- **修法**：蓝图最小改法是先把飙血从 `Completed` 挪进 `Then 0` 循环、接在 `Branch(Invulnerable)` 的 `False` 引脚后面（per-target 播）；正解仍是 125.5 记的挪到 `HandleIncomingDamage` 的 `LocalIncomingDamage > 0` 分支。
+
+## 126.2 GameplayCue 接口分类与复制规则（引擎源码核实）
+
+- `ExecuteGameplayCue`（瞬时 Cue）/ `AddGameplayCue` + `RemoveGameplayCue`（持续 Cue）：都走 `UGameplayCueManager::FlushPendingCues`（`GameplayCueManager.cpp:1401-1450`）：`bHasAuthority = IsOwnerActorAuthoritative()`；服务器调 → `Call_InvokeGameplayCueExecuted_WithParams`（**NetMulticast 给所有端**）；客户端调 → 只有 `PredictionKey.IsLocalClientKey()`（在 `FScopedPredictionWindow` 内）才本地 `InvokeGameplayCueEvent`，否则**什么都不播**。
+- `InvokeGameplayCueEvent(Tag, EventType, Params)`：直接 `HandleGameplayCue`，**纯本地、不复制、不看权威/预测 Key** → 想「只自己看」就用它。
+- 结论：不是「Execute 只有服务器能调」，而是「服务器调会广播，客户端调基本播不出来」。
+- 笔记 123 章说的 const 是 `UGameplayCueNotify_Static::OnExecute` 回调（蓝图不能 Set 成员、`GetWorld()` 只在调用栈内有效），跟 ASC 的 `ExecuteGameplayCue` 不是一回事。
+
+## 126.3 完美闪避 GC 位置不对 & 播给所有人：改 Client RPC + 本地播
+
+- **现象**：主机或客户端任一方完美闪避，两台机器都播；主机自己闪避位置对，主机看远程客户端闪避拖尾不在角色身后（跑到前面）。
+- **执行链**：`My_ExeCalc_Damage` 只在服务器跑 → `HandleGameplayEvent(PerfectDodge)` 只有**服务器那份**闪避 GA 收得到（客户端那份 GA 一直在等但永远等不到）；服务器 GA 调 `ExecuteGameplayCue` → 多播；`CueParams.Location = DodgeStartLocation` 是服务器那份（P1）。客户端本地预测按下的起点是 P0，服务器收到 RPC 才激活，P1 已前移；客户端自己看角色在前、拖尾在后所以「看着对」，主机看远程角色是插值滞后的 → 拖尾跑到角色前面。
+- **修法（两处 C++，尚未落地）**：
+  1. `My_AuraDodgeAbility::OnPerfectDodgeEvent`：`GetActorInfo().IsLocallyControlled()` → `ASC->InvokeGameplayCueEvent(PerfectDodgeCueTag, EGameplayCueEvent::Executed, CueParams)`（用本地 `DodgeStartLocation`）；否则 `HasAuthority()` → `MyASC->Client_NotifyPerfectDodge()`。用 `IsLocallyControlled()` 不用 `HasAuthority()`（Listen Server 主机也是权威，会重发 RPC）；其底层是 `PlayerController->IsLocalController()`（`GameplayAbilityTypes.cpp:105`）。
+  2. `UMy_AuraAbilitySystemComponent::Client_NotifyPerfectDodge()`（`UFUNCTION(Client, Reliable)`）：实现里 `HandleGameplayEvent(My_Event_PerfectDodge)` 把事件在客户端重放，客户端闪避 GA 收到后走同一个函数、命中本地分支。
+- **注意**：客户端不要用 `ExecuteGameplayCue` 播（回调里没有预测 Key，不播）；RPC 到达时客户端闪避 GA 要还活着（无敌 0.18s 在总时长 0.6s 内，够）；客户端 `Payload.Instigator` 为空，Cue 若用到要把攻击者带进 RPC 参数。
+
+## 126.4 Listen Server 红字排查：Debuff 动态 GE 不能联机 + 纹理流送池 + 断线日志
+
+- `LogAbilitySystem: Error: FActiveGameplayEffect::PostReplicatedAdd Received ReplicatedGameplayEffect with no UGameplayEffect def. (BP_Goblin_C_0)` / `PreReplicatedRemove ...`：客户端收到服务器上哥布林的 Active GE 复制但 `Spec.Def` 解析为 null → 丢弃。根因是 `UMy_AuraAttributeSet::Debuff()`（`My_AuraAttributeSet.cpp:224`）`NewObject<UGameplayEffect>(GetTransientPackage(), ...)` 动态 GE 只在服务器内存、没有资产路径；单机同进程看不出，有客户端就报。影响：客户端上该 Debuff GE 被丢弃（无 Burn/Stun Tag、无周期表现）。
+- **修法**：改资产 GE `My_GE_Debuff`（HasDuration、Period 固定、Duration/Modifier 用 SetByCaller `My_Debuff_Duration`/`My_Debuff_Damage`、`bExecutePeriodicEffectOnApplication=false`），`Debuff()` 用 `MakeOutgoingSpec` + `SetByCaller` + `DynamicGrantedTags.AddTag(...)`（DynamicGrantedTags 随 spec 复制，`GameplayEffect.cpp:3394` 还会 `AddMinimalReplicationGameplayTags`）；`DebuffEffectClass` 因 AttributeSet 是 C++ 默认子对象没法在 Class Defaults 选 → 放 `UMy_AuraDamageGameplayAbility` 经 `FMY_AuraGamePlayEffectContext`（`My_AuraAbilityTypes.h`）带到目标端（加字段 + NetSerialize），临时可 `LoadClass` 硬编码路径止血。
+- 开局屏幕上红字 `TEXTURE STREAMING POOL OVER 300.246 MiB BUDGET`：纹理流送池超预算警告（PIE 常见），与 GAS 无关，`r.Streaming.PoolSize 4000` 可消。
+- PIE 退出/关主机窗口时的 `LogNet: - Result=HostClosedConnection` / `Result=Cleanup`：`UNetDriver::Shutdown()`（`NetDriver.cpp:1604-1613`）向客户端发关闭原因，正常日志，不用管。
+
+## 126.5 闪避时间轴与 1 秒蒙太奇的对齐（Active / Recovery / CancelWindow 各管什么）
+
+- 蒙太奇 `AS_Dodge_Roll_Aura_RT3` 30 帧 1.0s，Warp 窗口 1→18 帧（0.03~0.60s）。`EndAbility` 会停蒙太奇（`CreatePlayMontageAndWaitProxy(..., bStopWhenAbilityEnds=true)`）→ 总时长 0.34s 时动画只播到第 10 帧、位移也只走一半。
+- 三个参数各管一件事：`Active Time` = 无敌帧 = 完美闪避窗口（唯一难度旋钮）；`Recovery Time` = 时间轴总长 = 动画播到哪（不是「后摇惩罚」，手感不靠它）；`Cancel Window Time` = 允许接下一个技能的时间点（IASA）。约束 `Startup + Active ≤ CancelWindow < 总时长`。
+- 定版参数：Startup 0 / Active 0.18 / Recovery 0.42 / Cancel 0.30 → 总 0.60（位移走完、可连闪）；想要动画完整就 Recovery 0.82 → 总 1.00（再闪间隔 = 总时长，`InstancedPerActor` 的 `IsActive()` 挡重复激活）。`Dodging` Tag 跟总时长走，无敌帧 GE 自己按 ActiveTime 到期，互不影响。
+- 完美闪避总容错（外圈保留 180cm + 0.11s 时）= Active 0.22 + 外圈 0.11 = 0.33s（橙色最后采样在 T+0.10，严格约 0.32s）：早按极限 = 无敌帧长度；晚按极限 = `StopPerfectDodgeWindow` 0.11s（T 帧没人被打中才启动，每 0.02s 扫 180cm）。Active 0.18 → 0.29s；0.16 → 0.27s。不想加第二窗口就只压 Active，别动外圈。
+
+## 126.6 一句话总结
+
+> **联机这边今天真正的收获是分清「谁收到事件、谁有权播」：伤害判定和 GameplayEvent 只在服务器发生，客户端那份 LocalPredicted GA 永远收不到，所以完美闪避 GC 要「服务器判定 → Client RPC 只通知拥有者 → 拥有者用本地 `DodgeStartLocation` 调 `InvokeGameplayCueEvent` 本地播」，而服务器调 `ExecuteGameplayCue` 天生会 NetMulticast 给所有人；`Has Hit Target` 这种「整刀一个布尔」在多玩家下必然误判，飙血最终该归到 `HandleIncomingDamage` 的真扣血分支；闪避时间轴上 `Active` 管无敌/完美闪避难度、`Recovery` 管动画长度、`CancelWindow` 管手感，总时长至少要覆盖蒙太奇 Warp 窗口（0.60s），Active 压到 0.18 即可把总容错从 0.33s 收到 0.29s；顺手排掉两条假报错（Debuff 动态 GE 不能复制、纹理流送池超预算）和一条正常断线日志。**
