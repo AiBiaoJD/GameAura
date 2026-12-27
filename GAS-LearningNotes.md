@@ -22576,3 +22576,53 @@ Static Cue 定位是**无状态、纯表现**，所以把「有跨帧状态的�
 ## 127.7 一句话总结
 
 > **今天的主线是「把表现从 GA 里赶回管线」：飙血只看 `HandleIncomingDamage` 里真扣血（`IncomingDamage > 0`）的目标，完美闪避/格挡在 ExecCalc 早退天然不播，`SetDamageType` 必须无条件写进 Context 才有得判；敌人 GA 里 `Has Hit Target` 那个整刀布尔在多玩家下必错，外圈 Timer 只是单帧 Notify 的补丁，正解是 AnimNotifyState 窗口 + Sweep + HitActors 去重（NotifyState 是 const 共享，状态存敌人自己）；GA 被重复激活是因为 BT 任务立刻 FinishExecute + 默认 PerExecution 引擎不挡，标签互斥（Owned + Blocked 同 tag）零残留解决；最后把近战判定半径从 GA 变量上移到角色基类 + Combat 接口，每个敌人 BP 按体型配。**
+
+## 128 格挡 / 完美格挡设计定案（Hold-to-Block + Timed Parry）与明天实施步骤
+
+## 128.1 一句话定案
+
+格挡是「**按住维持的状态型 GA**」（Hold-to-Block / Guard State），不是闪避那种 `Startup/Active/Recovery` 时间轴技能；弹反 = 按下后前 0.18s 的 **ParryWindow** 内挡到伤害。没有后摇，按住期间 `My_State.Blocking` 一直挂着。
+
+## 128.2 格斗游戏那套帧数据要不要抄：不要，借思路不借精度
+
+- 格斗游戏（街霸 6）：60fps 固定、1v1、无走位无延迟 → 才谈得上帧精确：startup / active / recovery、**Block Stun**（普通防御后仰的几帧不能出招）、**Frame Advantage**（攻击方后摇 < 防御方硬直 → 能继续压制 = block string 压制）。
+- 我们是俯视角 3D ARPG + 联机：有移动、多敌人、ping 抖动 → 帧精确没意义，工作量还爆炸。
+- 只借三个东西：① 弹反窗口（0.18s）；② 普通格挡吃 **Chip Damage**（×0.2）；③ 弹反 = 免伤 + 攻击者吃硬直（复用 `My_EffectGranted_HitReact`，等价于格斗的「弹反 → 大破绽」）。
+- 可选、封版前可先不做：**Block Stun**（挡下后 0.15~0.2s 不能行动，用 Timer + 一个状态 tag 就能做，不需要帧）；**Guard Meter / Guard Crush**（连续挡攒槽破防）留到封版后。
+- 表现层：弹反 = Deflect Spark Cue（接触点爆闪 + 横向光条 + 火星）+ 0.06s Hitstop + 短慢动作（复用 `MY_BP_AuraController` 的子弹时间，抽成带 Scale/Duration 参数的函数）+ 音效；普通格挡 = 循环动画 + 小火星/格挡音（可选）。
+
+## 128.3 判定链（ExecCalc 四支，顺序固定）
+
+1. `My_State.Invulnerable`（闪避无敌帧）→ 完美闪避（已有，`:186-202`）
+2. `My_State.Blocking` + `My_State.ParryWindow` → **完美格挡**：免伤 `return` + `TargetASC->HandleGameplayEvent(My_Event.PerfectBlock)` + 攻击者 `TryActivateAbilitiesByTag(My_EffectGranted_HitReact)`（注意 `SourceASC` 是 const，要 `const_cast`）+ 服务器 `ExecuteGameplayCue(My_PerfectBlock)` 多播
+3. `My_State.Blocking`（无 ParryWindow）→ **普通格挡**：`Damage *= 0.2f` + `SetIsBlockedHit(true)`；`HandleIncomingDamage` 里 `if (!bBlock && ...)` 跳过飙血
+4. 否则正常扣血
+
+**教程随机格挡避让**：`TargetBlockChance`（`:229-247` 取值、`:311-317` 掷骰）跟玩家格挡共用 `IsBlockedHit` → 玩家 `BlockChance` 设 0 + 掷骰包一层 `if (!bPlayerBlocked)`；敌人侧保留。
+
+## 128.4 资产与 Tag 清单
+
+- Tag（`My_AuraGamePlayTags_Singleton`）：`My_InputTag_Block`、`My_Abilities_Block`、`My_State_Blocking`、`My_State_ParryWindow`、`My_Event_PerfectBlock`；ini 加 `GameplayCue.My_PerfectBlock`
+- 输入：`IA_Block`（Digital bool）→ `My_DA_InputConfig` 绑 `My_InputTag.Block`
+- GA：`UMy_AuraBlockAbility : UMy_AuraGameplayAbilityBase`（**不继承 Timeline**，那个到点自动结束）；`LocalPredicted` + `InstancedPerActor`；`ActivateAbility` **不调 Super**（同闪避，会双 Commit）；`WaitInputRelease(this, false)` → 松开 `EndAbility`；`ParryWindowTime = 0.18f`
+- 蓝图 `My_GA_Block`：父类 `My_AuraBlockAbility`；`StartUpInputTag = My_InputTag.Block`；`ActivationOwnedTags = My_State.Blocking`；`bEnableInputBuffer = false`；`BlockMontage = My_AM_Block`
+- 动画：`Blocking_mixamo_com` 是一次性抬手（已在 `SK_Aura` 骨架上，原地可用）；要循环就 Mixamo 下 `Great Sword Blocking Idle`（双手长武器横握 = 法杖横握）直接导入 `SK_Aura`（不勾 Enable Root Motion）；最省做法：`Blocking_mixamo_com` 的蒙太奇取消 `Enable Auto Blend Out` → 停在最后一帧
+- 特效：Fab 免费 `Realistic Starter VFX Pack Vol 2`（含 Hit / Sparks / Blood，UE 4.18–5.9 可用）；`Niagara Examples Pack` 只有 5.7 用不了
+- 互斥：`My_GA_Block` 配 `Block Abilities with Tag`（挡闪避/法术），或给闪避/法术 GA 的 `ActivationBlockedTags` 加 `My_State.Blocking`
+
+## 128.5 明天步骤（约 3~4 小时）
+
+1. Tag + ini（10 分钟）
+2. `IA_Block` + `My_DA_InputConfig`（10 分钟）
+3. C++ `My_AuraBlockAbility`（40 分钟）
+4. `My_GA_Block` 蓝图（15 分钟）
+5. `My_ExeCalc_Damage` 两分支（20 分钟）
+6. `My_AuraAttributeSet` 飙血跳过格挡 + 玩家 BlockChance 设 0（5 分钟）
+7. `My_GC_PerfectBlock`（30 分钟）+ 子弹时间抽参数做短慢动作
+8. 动画 `My_AM_Block`（30 分钟）
+9. 测 4 条：按住举手/松开收招；0.18s 内被打免伤+火花+敌人硬直；0.18s 后被打掉 20% 不飙血；按住格挡按闪避被挡（30 分钟）
+10. 联机 Listen Server 复测（30 分钟）
+
+## 128.6 一句话总结
+
+> **格挡不做格斗游戏那套帧数据（Block Stun / Frame Advantage 是 60fps 1v1 无延迟的产物），只借「窗口 + 削血 + 弹反硬直」三个概念：Hold-to-Block 状态 GA 挂 `Blocking`，前 0.18s 挂 `ParryWindow`，ExecCalc 里 ParryWindow → 免伤 + 发事件 + 攻击者 HitReact，只有 Blocking → ×0.2 + `IsBlockedHit` 且不飙血；教程的随机格挡 `BlockChance` 要避让（玩家设 0 + 掷骰加 `!bPlayerBlocked`）；表现 = Deflect Spark Cue + 0.06s hitstop + 短慢动作；动画用 Mixamo `Great Sword Blocking Idle` 或 `Blocking_mixamo_com` 停最后一帧。**
