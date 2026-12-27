@@ -22526,3 +22526,53 @@ Static Cue 定位是**无状态、纯表现**，所以把「有跨帧状态的�
 ## 126.6 一句话总结
 
 > **联机这边今天真正的收获是分清「谁收到事件、谁有权播」：伤害判定和 GameplayEvent 只在服务器发生，客户端那份 LocalPredicted GA 永远收不到，所以完美闪避 GC 要「服务器判定 → Client RPC 只通知拥有者 → 拥有者用本地 `DodgeStartLocation` 调 `InvokeGameplayCueEvent` 本地播」，而服务器调 `ExecuteGameplayCue` 天生会 NetMulticast 给所有人；`Has Hit Target` 这种「整刀一个布尔」在多玩家下必然误判，飙血最终该归到 `HandleIncomingDamage` 的真扣血分支；闪避时间轴上 `Active` 管无敌/完美闪避难度、`Recovery` 管动画长度、`CancelWindow` 管手感，总时长至少要覆盖蒙太奇 Warp 窗口（0.60s），Active 压到 0.18 即可把总容错从 0.33s 收到 0.29s；顺手排掉两条假报错（Debuff 动态 GE 不能复制、纹理流送池超预算）和一条正常断线日志。**
+
+## 127 飙血归管线、完美闪避去重与近战判定参数化（封版前收尾）
+
+## 127.1 今天做了什么（一页速览）
+
+- **凌晨（`00aaa8d`，笔记 126）**：联机收尾三件事——双人「完美闪避仍飙血」= `Has Hit Target` 布尔语义问题；完美闪避 GC 本地化方案（`IsLocallyControlled` 分流 + Client RPC 重放事件 + `InvokeGameplayCueEvent` 本地播）；Debuff 动态 GE 不能联机、闪避时间轴定版。
+- **下午（`a5c4a8f`）**：完美闪避 GC 本地化**落地**——`My_AuraDodgeAbility::OnPerfectDodgeEvent` 改本地/远端分流；`UMy_AuraAbilitySystemComponent::Client_NotifyPerfectDodge()`（`Client, Reliable`）在客户端 `HandleGameplayEvent(My_Event_PerfectDodge)` 重放；修 C2248（RPC 声明误放 protected，挪到 public）。
+- **傍晚（`1c071e8`）**：飙血从敌人近战 GA 挪进 `HandleIncomingDamage`；`SetDamageType` 提到 `if (bDebuff)` 外；Cue 参数补全 + 多招式 `MontageTag` 反查；近战 GA 标签互斥防重复激活；判定半径 `MeleeHitRadius=50 / MeleePerfectDodgeRadius=180` 上移角色基类 + Combat 接口（每个敌人 BP 可改）。
+
+## 127.2 为什么把飙血挪进 HandleIncomingDamage（统一管线）
+
+- **一句话**：飙血是「**结果**」（真的扣到血才播），不是「**意图**」（这一刀有没有打到某人）。放 GA 里只能用 `Has Hit Target` 这种整刀布尔去猜，多目标 / 多玩家必错。
+- `My_AuraAttributeSet::HandleIncomingDamage`（`PostGameplayEffectExecute` → `IncomingDamage` 变化）里 `LocalIncomingDamage > 0.f` 是**唯一**「真扣血」分支：
+  - 完美闪避 / 完美弹反 / 格挡免伤在 `My_ExeCalc_Damage` 早退，不发 `IncomingDamage` → 根本进不到这里 → 天然不飙血；
+  - 一刀打中两个人 → 各扣各的血 → 各播一团血，不再靠布尔误判；
+  - 以后远程、元素反应、DOT 只要走同一条 GE + ExecCalc 就自动覆盖，GA 蓝图不用复制逻辑；
+  - 用 `DamageType.MatchesTag(My_DamageType.Physical)` 限定「近战才飙血」（火球不飙）。
+- 踩的坑：`My_ExeCalc_Damage::My_DetermineDebuff` 里 `SetDamageType` 原来只在 `if (bDebuff)` 内写 → 没触发 Debuff 时 Context 里 `DamageType` 为空 → `MatchesTag(Physical)` 永远 false → 飙血不播。**必须提到 `if (bDebuff)` 外无条件写**。
+
+## 127.3 Cue 参数补全与多招式 MontageTag 反查
+
+- Cue 蓝图 `BreakGameplayCueParameters` 用到的字段：`Instigator`、`EffectCauser`、`Location`、`MatchedTagName`、`OriginalTag`、`AggregatedSourceTags`、`AggregatedTargetTags`。C++ 只填了前三个 → Tag 容器为空 → `ForEachLoop` 空转、`GetTaggedMontageByTag` 拿不到 `SocketTag`/`ImpactSound` → Niagara 不播。补全后正常。
+- 多招式敌人（Ghoul 左右手）：不能用 `AttackMontages[0]` 写死。用 `Props.SourceCharacter->GetCurrentMontage()`（`Character.h:719`）去 `AttackMontages` 里找 `Montage == CurrentMontage` 的那条取 `MontageTag`，查不到再退回 `[0]`。
+
+## 127.4 敌人挥一半换招：GA 被重复激活的根因与修法
+
+- **现象**：Ghoul 左手攻击挥到一半被换成右手蒙太奇。哥布林没有是因为它只有 1 个蒙太奇、动作短，被掩盖了。
+- **根因三步**：
+  1. BT 任务 `My_BTT_Attack_Enemy` 调 `TryActivateAbilitiesByTag(My_Abilities.Attack)` 后立刻 `FinishExecute(true)`，不等技能结束，BT 下一轮回来又调一次；
+  2. `My_GA_MeleeAttack` 的 Instancing Policy 是默认 `InstancedPerExecution`（`GameplayAbility.cpp:81`）；引擎只在 `InstancedPerActor` 时才挡「已激活中」（`AbilitySystemComponent_Abilities.cpp:1553-1568`）；`CanActivateAbility`（`:298`）根本不查 `IsActive()`；
+  3. 第二次激活成功 → 新实例 `PlayMontageAndWait` 顶掉旧蒙太奇 → 旧 GA `On Interrupted` → `EndAbility`。
+- **修法（纯蓝图，保留 PerExecution）**：`Activation Owned Tags` 和 `Activation Blocked Tags` **都填同一个 tag**（`My_Abilities.Attack`）。激活时 `PreActivate` 把 owned tag 当 loose tag 加进 ASC（`GameplayAbility.cpp:793`），`EndAbility` 摘掉（`:686`）；再激活时 `DoesAbilitySatisfyTagRequirements` 用 ASC 拥有的 tag 撞 `ActivationBlockedTags`（`:222`）→ 直接 false；`GetOwnedGameplayTags` 读同一个 tag 容器（`AbilitySystemComponent.h:556`）。每次激活仍是新实例 → 变量天然清零，没有 PerActor 的残留问题。
+- 对比 PerActor：也能挡，但实例复用后 `HasHitTarget` / Timer 要自己在 `ActivateAbility` 开头重置；`bRetriggerInstancedAbility` 千万别勾（先 End 再重开，正好打断）。
+
+## 127.5 完美闪避现在有两条路径；外圈是手搓 NotifyState
+
+- **路径 ①（管线，正式）**：`My_ExeCalc_Damage.cpp:186-201`，目标有 `Invulnerable` + `Dodging` → `TargetASC->HandleGameplayEvent(My_Event_PerfectDodge)` → `return` 不扣血。**远程也走这条**：`My_ProjectileActor.cpp:118` 命中时同样 `ApplyDamageEffect` → 同一个 GE/ExecCalc。
+- **路径 ②（近战 GA 外圈，临时）**：`Then 1` 里 `Branch(HasHitTarget)` 只走 False → `OnPerfectDodgeWindowTick`（0.02s 循环）+ `StopPerfectDodgeWindow`（0.11s）→ `GetLivePlayersWithRadius(PerfectDodgeRadius)` 找 `Dodging` + `Invulnerable` 的玩家 → `SendGameplayEventToActor`。两条都发，闪避 GA 用 `bPerfectDodgeTriggered` 去重。
+- `Has Hit Target` 现在唯一用途就是给 ② 当开关（飙血搬走后不再管飙血）。要删必须连 ② 一起删，否则外圈 Timer 不启动、② 失效；删了之后完美闪避只剩 ①，判定范围从 180 缩到 `HitRadius`，更难触发，要调 i-frame 或 `HitRadius`，别把外圈加回来。
+- **重构方向（封版后/做格挡时）**：蒙太奇换成 `AnimNotifyState`（`NotifyBegin/Tick/End`）做命中窗口 + 窗口内 `GetLivePlayersWithRadius` / Sweep + `HitActors` 去重（一刀一人只结算一次）→ 不需要 180 外圈、不需要 `HasHitTarget`、不需要 Timer。注意 `UAnimNotifyState` 是 const 共享对象（`AnimNotifyState.h:18`），`HitActors` / 上次位置必须存敌人自己（GA 实例或组件），不能存 NotifyState 成员。完美格挡不需要第二个球（不位移，直接伤害球 → ExecCalc 按 `Blocking` + `ParryWindow` 分流）。
+
+## 127.6 近战判定半径按敌人配（方案 A 落地）
+
+- 问题：所有敌人共用同一个 `My_GA_MeleeAttack`，半径是它身上的变量 → 哥布林 / Ghoul 都是 50 / 180；`My_DA_CharacterClassInfo` 按 3 个职业分，同职业的不同体型敌人也分不开。
+- 改法：`AMyCharacter_Base` 加 `MeleeHitRadius = 50` / `MeleePerfectDodgeRadius = 180`（`EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Melee"`）；`IMy_CombatInterface` 加 `GetMeleeHitRadius()` / `GetMeleePerfectDodgeRadius()`（`BlueprintNativeEvent`），基类 `_Implementation` 直接 return 成员；GA 蓝图两处 `GetLivePlayersWithRadius` 的 Radius 从 `GetAvatarActorFromActorInfo()` 拖接口调用；删 BP 变量 `HitRadius` / `PerfectDodgeRadius`。
+- 以后换 Sweep 这两个参数作废（范围由武器碰撞体决定）；按招式不同范围（方案 B）可把半径塞 `FMy_TaggedMontage`，等重构时一起做。
+
+## 127.7 一句话总结
+
+> **今天的主线是「把表现从 GA 里赶回管线」：飙血只看 `HandleIncomingDamage` 里真扣血（`IncomingDamage > 0`）的目标，完美闪避/格挡在 ExecCalc 早退天然不播，`SetDamageType` 必须无条件写进 Context 才有得判；敌人 GA 里 `Has Hit Target` 那个整刀布尔在多玩家下必错，外圈 Timer 只是单帧 Notify 的补丁，正解是 AnimNotifyState 窗口 + Sweep + HitActors 去重（NotifyState 是 const 共享，状态存敌人自己）；GA 被重复激活是因为 BT 任务立刻 FinishExecute + 默认 PerExecution 引擎不挡，标签互斥（Owned + Blocked 同 tag）零残留解决；最后把近战判定半径从 GA 变量上移到角色基类 + Combat 接口，每个敌人 BP 按体型配。**
