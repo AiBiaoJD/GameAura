@@ -9,6 +9,7 @@
 #include "Animation/AnimMontage.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "Aura/Public/My_AbilitySystem/My_AuraAbilitySystemComponent.h"
 #include "My_AuraGamePlayTags_Singleton.h"
 
 UMy_AuraDodgeAbility::UMy_AuraDodgeAbility()
@@ -107,14 +108,29 @@ void UMy_AuraDodgeAbility::OnPerfectDodgeEvent(FGameplayEventData Payload)
 
 	if (!PerfectDodgeCueTag.IsValid()) return;
 
-	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo())
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (ASC == nullptr) return;
+
+	FGameplayCueParameters CueParams;
+	CueParams.Location = DodgeStartLocation;
+	CueParams.Normal = DodgeDirection;
+	CueParams.RawMagnitude = DodgeDistance;
+	CueParams.Instigator = const_cast<AActor*>(Payload.Instigator.Get());
+
+	// 本机操控（主机自己闪避，或客户端收到 RPC 重放事件后）：用本地起点本地播，不走多播
+	if (GetActorInfo().IsLocallyControlled())
 	{
-		FGameplayCueParameters CueParams;
-		CueParams.Location = DodgeStartLocation;
-		CueParams.Normal = DodgeDirection;
-		CueParams.RawMagnitude = DodgeDistance;
-		CueParams.Instigator = const_cast<AActor*>(Payload.Instigator.Get());
-		ASC->ExecuteGameplayCue(PerfectDodgeCueTag, CueParams);
+		ASC->InvokeGameplayCueEvent(PerfectDodgeCueTag, EGameplayCueEvent::Executed, CueParams);
+		return;
+	}
+
+	// 服务器上、操控者在客户端：只通知拥有者，让它用自己的起点播
+	if (K2_HasAuthority())
+	{
+		if (UMy_AuraAbilitySystemComponent* MyASC = Cast<UMy_AuraAbilitySystemComponent>(ASC))
+		{
+			MyASC->Client_NotifyPerfectDodge();
+		}
 	}
 }
 

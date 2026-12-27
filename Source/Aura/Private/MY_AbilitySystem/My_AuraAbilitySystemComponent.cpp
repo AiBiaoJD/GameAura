@@ -631,6 +631,13 @@ void UMy_AuraAbilitySystemComponent::ClientUpdateAbilityStatus_Implementation(co
 	OnAbilityStatusChanged.Broadcast(AbilityTags, StatusTag, AbilityLevel);
 }
 
+void UMy_AuraAbilitySystemComponent::Client_NotifyPerfectDodge_Implementation()
+{
+	FGameplayEventData Payload;
+	Payload.EventTag = FMy_AuraGameplayTags::GetInstance().My_Event_PerfectDodge;
+	HandleGameplayEvent(Payload.EventTag, &Payload);
+}
+
 void UMy_AuraAbilitySystemComponent::ServerSpendSpellPoints_Implementation(const FGameplayTag& AbilityTag)
 {
 	if (FGameplayAbilitySpec* Spec = GetSpecFromAbilityTag(AbilityTag))
