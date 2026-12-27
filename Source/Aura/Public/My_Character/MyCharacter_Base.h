@@ -98,6 +98,8 @@ public:
 	virtual TArray<FMy_TaggedMontage> GetAttackMontage_Implementation() override;
 	virtual UNiagaraSystem* GetBloodEffect_Implementation() override;
 	virtual FMy_TaggedMontage GetTaggedMontageByTag_Implementation(const FGameplayTag& MontageTag) override;
+	virtual float GetMeleeHitRadius_Implementation() const override;
+	virtual float GetMeleePerfectDodgeRadius_Implementation() const override;
 	virtual int32 GetMinionCount_Implementation() override;
 	virtual void IncreaseMinionCount_Implementation(int32 num) override;
 	virtual EMy_CharacterClass GetCharacterClass_Implementation() override;
@@ -125,6 +127,12 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "My_Character|Common|Combat", meta = (ToolTip = "【通用】近战连击列表：Tag → 蒙太奇 + 插槽。玩家和敌人共用。"))
 	TArray<FMy_TaggedMontage> AttackMontage;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Melee", meta = (ToolTip = "【通用】近战伤害球半径：近战 GA 用 GetLivePlayersWithRadius 查有没有打到人。体型大的敌人在角色 BP Class Defaults 里调大。"))
+	float MeleeHitRadius = 50.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Melee", meta = (ToolTip = "【通用】完美闪避外圈半径：刀没打到、但擦到这个圈内且玩家处于无敌帧+闪避中，也算完美闪避。要比 MeleeHitRadius 大。"))
+	float MeleePerfectDodgeRadius = 180.f;
 
 protected:
 	virtual void BeginPlay() override;

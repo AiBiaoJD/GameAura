@@ -99,6 +99,16 @@ FMy_TaggedMontage AMyCharacter_Base::GetTaggedMontageByTag_Implementation(const 
 	return FMy_TaggedMontage();
 }
 
+float AMyCharacter_Base::GetMeleeHitRadius_Implementation() const
+{
+	return MeleeHitRadius;
+}
+
+float AMyCharacter_Base::GetMeleePerfectDodgeRadius_Implementation() const
+{
+	return MeleePerfectDodgeRadius;
+}
+
 int32 AMyCharacter_Base::GetMinionCount_Implementation()
 {
 	return MinionCount;

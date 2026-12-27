@@ -202,6 +202,47 @@ void UMy_AuraAttributeSet::HandleIncomingDamage(const FMy_EffectProperties& Prop
 		const bool bCritical = UMy_AuraAbilitySystemLibrary::IsCriticalHit(Props.EffectContextHandle);
 		ShowDamageText(Props, LocalIncomingDamage, bBlock, bCritical);
 
+		// 近战（物理）伤害才播飙血：完美闪避 / 完美弹反 / 格挡免伤在 ExecCalc 早退，进不到这里
+		const FGameplayTag DamageType = UMy_AuraAbilitySystemLibrary::GetDamageType(Props.EffectContextHandle);
+		if (DamageType.MatchesTag(FMy_AuraGameplayTags::GetInstance().My_DamageType_Physical) && Props.TargetASC != nullptr)
+		{
+			const FGameplayTag CueTag = FGameplayTag::RequestGameplayTag(FName("GameplayCue.My_MeleeImpact"));
+
+			FGameplayCueParameters CueParams;
+			CueParams.Instigator = Props.SourceCharacter;
+			CueParams.EffectCauser = Props.SourceCharacter;
+			CueParams.Location = Props.TargetAvatarActor ? Props.TargetAvatarActor->GetActorLocation() : FVector::ZeroVector;
+			CueParams.MatchedTagName = CueTag;
+			CueParams.OriginalTag = CueTag;
+
+			// Cue 里按 AggregatedSourceTags 里的 Tag 找攻击蒙太奇（SocketTag / ImpactSound）。
+			// 每个敌人有自己的 AttackMontage 数组（哥布林单招式 / 巨石恶魔左右手），
+			// 用「当前正在播的蒙太奇」反查这次用的是哪个 MontageTag；查不到再退回第一个。
+			if (Props.SourceCharacter && Props.SourceCharacter->Implements<UMy_CombatInterface>())
+			{
+				const UAnimMontage* CurrentMontage = Props.SourceCharacter->GetCurrentMontage();
+				const TArray<FMy_TaggedMontage> AttackMontages = IMy_CombatInterface::Execute_GetAttackMontage(Props.SourceCharacter);
+
+				const FMy_TaggedMontage* Matched = nullptr;
+				if (CurrentMontage != nullptr)
+				{
+					Matched = AttackMontages.FindByPredicate(
+						[CurrentMontage](const FMy_TaggedMontage& TaggedMontage) { return TaggedMontage.Montage == CurrentMontage; });
+				}
+				if (Matched == nullptr && AttackMontages.Num() > 0)
+				{
+					Matched = &AttackMontages[0];
+				}
+				if (Matched != nullptr)
+				{
+					CueParams.AggregatedSourceTags.AddTag(Matched->MontageTag);
+					CueParams.AggregatedTargetTags.AddTag(Matched->MontageTag);
+				}
+			}
+
+			Props.TargetASC->ExecuteGameplayCue(CueTag, CueParams);
+		}
+
 		if (UMy_AuraAbilitySystemLibrary::IsSuccessfulDebuff(Props.EffectContextHandle))
 		{
 			Debuff(Props);

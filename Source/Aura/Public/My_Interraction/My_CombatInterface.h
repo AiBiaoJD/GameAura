@@ -79,6 +79,14 @@ public:
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable)
 	FMy_TaggedMontage GetTaggedMontageByTag(const FGameplayTag& MontageTag);
 
+	// 近战判定球半径（伤害球）：每个敌人在角色 BP 的 Class Defaults 里按体型配
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable)
+	float GetMeleeHitRadius() const;
+
+	// 完美闪避外圈半径（近战 GA 的轮询检测球）：要比 GetMeleeHitRadius 大
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable)
+	float GetMeleePerfectDodgeRadius() const;
+
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable)
 	int32 GetMinionCount();
 

@@ -133,17 +133,19 @@ static void My_DetermineDebuff(const FGameplayEffectCustomExecutionParameters& E
 		// ⑤ 掷骰：本次是否触发（0~99 对 0~100，填 100 就是必中）
 		const bool bDebuff = FMath::RandRange(0, 99) < EffectiveDebuffChance;
 
+		// 不管有没有触发 Debuff，都把伤害类型写进 Context：
+		// HandleIncomingDamage 的飙血判断（近战 = Physical）和以后的元素反应都要靠它区分
+		FGameplayEffectContextHandle ContextHandle = Spec.GetContext();
+		UMy_AuraAbilitySystemLibrary::SetDamageType(ContextHandle, DamageType);
+
 		if (bDebuff)
 		{
-			FGameplayEffectContextHandle ContextHandle = Spec.GetContext();
-		
 			UMy_AuraAbilitySystemLibrary::SetIsSuccessfulDebuff(ContextHandle, true);
 		
 			const float DebuffDamage    = Spec.GetSetByCallerMagnitude(GameplayTags.My_Debuff_Damage,    false, -1.f);
 			const float DebuffDuration  = Spec.GetSetByCallerMagnitude(GameplayTags.My_Debuff_Duration,  false, -1.f);
 			const float DebuffFrequency = Spec.GetSetByCallerMagnitude(GameplayTags.My_Debuff_Frequency, false, -1.f);
 			
-			UMy_AuraAbilitySystemLibrary::SetDamageType(ContextHandle, DamageType);
 			UMy_AuraAbilitySystemLibrary::SetDebuffDamage(ContextHandle, DebuffDamage);
 			UMy_AuraAbilitySystemLibrary::SetDebuffDuration(ContextHandle, DebuffDuration);
 			UMy_AuraAbilitySystemLibrary::SetDebuffFrequency(ContextHandle, DebuffFrequency);
