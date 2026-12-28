@@ -22676,3 +22676,72 @@ Static Cue 定位是**无状态、纯表现**，所以把「有跨帧状态的�
 ## 128.6 一句话总结
 
 > **格挡不做格斗游戏那套帧数据（Block Stun / Frame Advantage 是 60fps 1v1 无延迟的产物），只借「窗口 + 削血 + 弹反硬直」三个概念：Hold-to-Block 状态 GA 挂 `Blocking`，前 0.18s 挂 `ParryWindow`，ExecCalc 里 ParryWindow → 免伤 + 发事件 + 攻击者 HitReact，只有 Blocking → ×0.2 + `IsBlockedHit` 且不飙血；教程的随机格挡 `BlockChance` 要避让（玩家设 0 + 掷骰加 `!bPlayerBlocked`）；表现 = Deflect Spark Cue + 0.06s hitstop + 短慢动作；动画用 Mixamo `Great Sword Blocking Idle` 或 `Blocking_mixamo_com` 停最后一帧。**
+
+## 129 完美格挡落地：NotifyState 窗口、本地播 Cue、Hitstop 与 Niagara 弹反特效
+
+## 129.1 一句话回顾
+
+格挡从「按住 Blocking + 窗口内 ParryWindow」到表现层全部打通：窗口由蒙太奇上的 `My_AnimNotifyState_ParryWindow` 开关；弹反 Cue 改成「事件 → GA 本地 Invoke + Client RPC 重放」只给本机看；Hitstop 由 GC 调 Controller 冻双方时间；特效换成自建 Niagara（7 个 emitter）+ 自建加色材质；旧 Cascade 包待清理。
+
+## 129.2 完美格挡 Cue：为什么不用 ExecuteGameplayCue 多播
+
+- `ExecuteGameplayCue`（`AbilitySystemComponent.cpp:1277`）→ `GameplayCueManager::InvokeGameplayCueExecuted_WithParams` → `FlushPendingCues`（`GameplayCueManager.cpp:1401`）三分支：
+  - 服务器：`NetMulticast_InvokeGameplayCueExecuted_WithParams` → **多播给所有客户端**（含自己）；
+  - 客户端且 `ScopedPredictionKey.IsLocalClientKey()`：**本地先播**（预测），之后服务器多播回来时 `NetMulticast_..._Implementation`（`AbilitySystemComponent.cpp:1441`）看到 `PredictionKey.IsLocalClientKey()==true` → 跳过不重播；
+  - 客户端不在预测窗口：静默丢弃。
+- `InvokeGameplayCueEvent`（`:1261`）只有 `GameplayCueManager->HandleGameplayCue`，**只本机**，不看权威、不复制、不去重。
+- 结论：ExecCalc 只在服务器跑 → `ExecuteGameplayCue` 走「服务器多播」；我们只要本机看、位置用本机数据 → 改成：
+  `ExecCalc 只发 My_Event.PerfectBlock → Block GA 的 WaitGameplayEvent 收到 → IsLocallyControlled() 时 InvokeGameplayCueEvent(PerfectBlockCueTag) → 否则（服务器 + 操控者在客户端）Client_NotifyPerfectBlock(Attacker) → 客户端重放事件 → 客户端 GA 本地 Invoke`。
+- `PerfectBlockCueTag` 必须填 **`GameplayCue.My_PerfectBlock`**（Cue 管理器按 GameplayCue.* 找通知资产），填成 `My_Event.PerfectBlock` 会静默不播。
+
+## 129.3 Payload.Instigator 不是引擎填的
+
+- `FGameplayEventData` 构造函数只把 Instigator/Target/OptionalObject 置空、EventMagnitude=0（`GameplayAbilityTypes.h:240`）；`HandleGameplayEvent`（`AbilitySystemComponent_Abilities.cpp:2237`）只转发 payload 指针；`SendGameplayEventToActor` 也透传。
+- 引擎唯一自己填 Instigator 的地方是 `MonitoredTagChanged`（`:2352`，Tag 触发 GA 那条路）。
+- 我们两处赋值：ExecCalc 完美格挡分支 `Payload.Instigator = SourceAvatar`（攻击者）；`Client_NotifyPerfectBlock_Implementation` 里 `Payload.Instigator = Attacker`（RPC 参数）。
+- UE5.2 `Instigator` 是 `TObjectPtr<const AActor>`，`.Get()` 返回 `const AActor*`，赋给 `AActor*` 要 `const_cast`（同闪避 `My_AuraDodgeAbility.cpp:118`）。
+
+## 129.4 弹反窗口与 MinHoldTime
+
+- 窗口完全由蒙太奇 NotifyState 控制（Begin 挂 `My_State.ParryWindow`，End 摘），跟 C++ Timer 无关。
+- 窗口真实时长 = `帧号 / 30 / BlockMontagePlayRate`（PlayRate 2.5、17→32 帧 → 0.227s~0.427s）。
+- `MinHoldTime`（0.4s）只决定「松手后何时 EndAbility」：点按松手后等满 0.4s 才结束（期间 Blocking 仍挂、蒙太奇照播、窗口照开）；松手晚于它则立刻结束。
+- **约束**：`MinHoldTime ≥ 窗口结束时间`，否则点按会在窗口结束前收招切掉尾巴（0.4 vs 0.427 差 27ms，建议 0.45）；反过来若比窗口开始还短，点按就弹不出完美。注释已写进 `My_AuraBlockAbility.h`。
+
+## 129.5 完美格挡特效：堕落之主 2 拆解 + Niagara 七层
+
+参考（30.2s 起 0.5s 内）：① 核心白闪 0.10s ② 水平长光 0.24s ③ 外环 0.34s ④ 内环延迟 0.04s ⑤ 放射尖刺 24 根 0.20~0.30s ⑥ 火星 40 颗 0.35~0.65s ⑦ 暖色余辉 0.50s。全部 HDR 加色 + Bloom，不循环。
+
+资产位置（自建都进 MyBlueprints）：
+- `Content/MyBlueprints/FX/Niagaras/NS_My_PerfectBlock`（`NS_PerfectDodgeTrail` 也挪到同目录）
+- `Content/MyBlueprints/FX/Materials/`：`M_PerfectBlock_Add`（Additive + Unlit + ParticleColor + Texture × Intensity）+ `MI_PB_Flare / MI_PB_Streak / MI_PB_Impact`
+- `Content/MyBlueprints/FX/Textures/`：`T_Flare_A / T_Flare_D / T_Impact_Flare`（从旧包 Migrate）
+- 复用共享材质：`Content/Assets/Effects/Shared/` 的 `M_Ring`（环）、`M_DefaultSprite`（柔光）、`M_Spark`（星点）
+
+5.2 Niagara 关键点：
+- `Add Velocity` 的 `Velocity Mode = From Point` 自动算方向：`normalize(ParticlePos - VelocityOrigin)`，零向量用随机单位向量兜底；`Velocity Origin` 保持默认绑定 `ENGINE.EMITTER.SimulationPosition`（发射器位置），别改 (0,0,0)；参数叫 `Velocity Speed`（不是 Velocity Scale）。
+- `Drag` 是阻力不是拉力；`Gravity Force` 的 `Gravity` 向量 (0,0,-350)。
+- Sprite Renderer：`Alignment = Velocity Aligned` 让贴图长轴（Y）沿速度方向 → 8×70 的细长条变成向外的光针；`Unaligned` 是屏幕竖直；Render 才是真正把粒子画出来（前面模块只算数据）。
+- 依赖（unmet dependencies）：
+  - `Spawn Burst Instantaneous` 依赖 **Emitter State**（`EmitterLifeCycle`）；
+  - `Scale Sprite Size` 依赖 **Particle State**（`UpdateAge`，它要 `Particles.NormalizedAge` 采样曲线）→ Particle State 放最上面；
+  - `Add Velocity` 依赖 **Solve Forces and Velocity**（Post，Particle Update 求解器，力模块要放它上面）+ **Apply Initial Forces**（Particle Spawn）；点报错里的 Fix issue 自动加。
+- `Emitter State → Life Cycle Mode = System` 没有 Loop 选项（跟随系统，系统播完自动结束）；改 Self 才会出现 Loop。
+- **System 默认 `Loop Behavior = Infinite`**：系统不结束、过一段时间重播、Auto Destroy 也回收不了 → System 节点里改 **Once**。
+- 曲线输入：`Scale Alpha` / `Scale Factor` 右侧小箭头 → `Float from Curve` → 点曲线加关键帧；横轴是归一化年龄 0~1（改 Lifetime 会自动等比拉长）。
+- 调试：PIE `slomo 0.1`；时间轴顶部 240 fps 是帧率不是播放速度，用暂停 + 单步/拖播放头看。
+
+## 129.6 Hitstop（完美格挡停帧）
+
+- `My_GC_PerfectBlock::OnExecute` → `Get World → Get First Player Controller → Cast MY_BP_AuraController` → 自定义事件 `ApplyPerfectBlockHitStop(Attacker)`；玩家 Pawn 与攻击者 `Set Custom Time Dilation 0.02`，`HitStopTimerHandle` 0.09s 后恢复 1.0（别复用 `SlowMoTimeHandle`）；不动 Global Time Dilation。
+- GC 的 `OnExecute` 是 const；`GetWorld()` 只在调用栈内有效（Static Cue 返回 `GameplayCueManager::CurrentWorld`），Timer 里为 null → 跨帧状态放 Controller。
+
+## 129.7 清理与资源判断
+
+- `Content/Realistic_Starter_VFX_Pack_Vol2`（111M）：唯一引用者是 `My_GC_PerfectBlock`；**GC 里旧的 `SpawnEmitterAtLocation`（P_Sparks_C）节点还没删干净**（资产里仍能搜到引用）→ 删节点 + 保存后再整包删。
+- `FreeSampleAnimationSet`（44M）被 `AS_Dodge_Roll` 引用、`StylizedPortalShaders`（100M）被 `My_BP_Entrance` 引用、`Fantastic_Village_Pack`（1.2G）被 `My_BP_Chest` 引用 → 都不能直接删。
+- UE5.2 兼容性：Fab 上 2025 年后的免费 Niagara 包（官方 Niagara Examples Pack 5.7、Muzzle Flash 5.4）5.2 打不开；Niagara Slash 支持 5.1–5.8 但和弹反不搭 → 自建最稳。
+
+## 129.8 一句话总结
+
+> **弹反 Cue 改成「事件 → 本机 Invoke + Client RPC 重放」只给拥有者看（ExecuteGameplayCue 是服务器多播）；FGameplayEventData 的 Instigator 全靠自己填；弹反窗口归 NotifyState、MinHoldTime 只决定松手后何时收招且必须 ≥ 窗口结束；特效用 7 个 emitter 的 Niagara（From Point 自动给方向、Velocity Aligned 拉成光针、Particle State 是 Scale Sprite Size 的前置依赖、System 要改 Once）；GC 换 Spawn System at Location + 删旧 Cascade 节点后再删旧包。**

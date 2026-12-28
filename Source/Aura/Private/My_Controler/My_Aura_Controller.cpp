@@ -215,6 +215,12 @@ void AMy_Aura_Controller::AutoRun()
 	APawn* ControlledPawn = GetPawn();
 	if (ControlledPawn && bAutoRunning)
 	{
+		/* 格挡中站定：打断正在进行的自动寻路 */
+		if (GetAuraASC() && GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Blocking))
+		{
+			bAutoRunning = false;
+			return;
+		}
 		/*
 		 * 当LMB的Release回调函数,正确设置Spline和bAutoRunning为真,启动自动寻路
 		 */
@@ -339,7 +345,8 @@ void AMy_Aura_Controller::SetupInputComponent()
 
 void AMy_Aura_Controller::Move(const FInputActionValue& InputActionValue)
 {
-	if (GetAuraASC() && GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_Player_Block_InputPressed))
+	if (GetAuraASC() && (GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_Player_Block_InputPressed)
+		|| GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Blocking)))
 	{
 		return;
 	}
@@ -395,6 +402,11 @@ void AMy_Aura_Controller::AbilityInputTagHeld(FGameplayTag InputTag)
 	/* 左键点地：朝光标方向走；其余情况（其他键 / 左键指着敌人）一律转发给技能 */
 	if (IsLMBInput(InputTag) && !bTargeting)
 	{
+		/* 格挡中站定：点地移动不响应（按住 LMB 的拖动走也不响应） */
+		if (GetAuraASC() && GetAuraASC()->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Blocking))
+		{
+			return;
+		}
 		FollowTime += GetWorld()->GetDeltaSeconds();
 		if (CursorHit.bBlockingHit) CachedDestination = CursorHit.Location;
 		if (APawn* ControlledPawn = GetPawn())

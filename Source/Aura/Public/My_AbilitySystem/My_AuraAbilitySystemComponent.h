@@ -209,6 +209,10 @@ public:
 	UFUNCTION(Client, Reliable)
 	void Client_NotifyPerfectDodge();
 
+	/** 【Client RPC】完美格挡：服务器判定后只通知拥有者，让客户端用本地位置播 Cue（服务器不再广播给所有人） */
+	UFUNCTION(Client, Reliable)
+	void Client_NotifyPerfectBlock(AActor* Attacker);
+
 	/** 【NetMulticast, Unreliable】被动特效开关。服务器调用。
 	 *  ① 广播 OnActivatePassiveAbility → 在场客户端立刻亮 / 灭
 	 *  ② 服务器顺手把状态写进 Character 的 ActivePassiveTags（复制属性）

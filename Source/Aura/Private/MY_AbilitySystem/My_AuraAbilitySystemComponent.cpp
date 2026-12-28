@@ -638,6 +638,15 @@ void UMy_AuraAbilitySystemComponent::Client_NotifyPerfectDodge_Implementation()
 	HandleGameplayEvent(Payload.EventTag, &Payload);
 }
 
+void UMy_AuraAbilitySystemComponent::Client_NotifyPerfectBlock_Implementation(AActor* Attacker)
+{
+	FGameplayEventData Payload;
+	Payload.EventTag = FMy_AuraGameplayTags::GetInstance().My_Event_PerfectBlock;
+	Payload.Instigator = Attacker;
+	Payload.Target = GetAvatarActor();
+	HandleGameplayEvent(Payload.EventTag, &Payload);
+}
+
 void UMy_AuraAbilitySystemComponent::ServerSpendSpellPoints_Implementation(const FGameplayTag& AbilityTag)
 {
 	if (FGameplayAbilitySpec* Spec = GetSpecFromAbilityTag(AbilityTag))

@@ -12,6 +12,7 @@
 #include "Aura/AuraLogChannels.h"
 #include "Aura/Public/My_AbilitySystem/My_AuraAbilitySystemLibrary.h"
 #include "My_Interraction/My_CombatInterface.h"
+#include "My_Character/Enemy_Characte.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/DamageType.h"
 
@@ -176,6 +177,8 @@ void UMy_ExeCalc_Damage::Execute_Implementation(const FGameplayEffectCustomExecu
 		return;
 	}
 
+	bool bPlayerBlocked = false; // 玩家按住格挡中（普通格挡，伤害 ×0.2）
+
 	/*
 	 * i-frame：闪避 Active 段挂的 My_State.Invulnerable 还在，这次攻击整个落空。
 	 * 直接返回、不输出 IncomingDamage —— PostGameplayEffectExecute 不会被调，
@@ -199,6 +202,37 @@ void UMy_ExeCalc_Damage::Execute_Implementation(const FGameplayEffectCustomExecu
 			TargetASC->HandleGameplayEvent(Payload.EventTag, &Payload);
 		}
 		return;
+	}
+
+	/*
+	 * 玩家格挡（My_State.Blocking 来自 My_GA_Block 的 ActivationOwnedTags）：
+	 *   有 ParryWindow → 完美格挡：免伤 return + 通知玩家 + 攻击者吃受击硬直（bStaggerOnParry 控制）
+	 *   只有 Blocking  → 普通格挡：记 bPlayerBlocked，伤害系数放到下面乘
+	 */
+	if (TargetASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Blocking))
+	{
+		if (TargetASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_ParryWindow))
+		{
+			/* 完美格挡：发事件给格挡 GA，由它在本机本地播 Cue（不走 ExecuteGameplayCue 多播，
+			 * 避免其他客户端也看到、也避免用服务端位置）；服务器 + 操控者在客户端时由 GA 走 RPC 通知拥有者 */
+			FGameplayEventData Payload;
+			Payload.EventTag = FMy_AuraGameplayTags::GetInstance().My_Event_PerfectBlock;
+			Payload.Instigator = SourceAvatar;
+			Payload.Target = TargetAvatar;
+			TargetASC->HandleGameplayEvent(Payload.EventTag, &Payload);
+
+			// 攻击者吃硬直（复用受击 GA）；Boss 可以关掉 bStaggerOnParry，弹反只免伤不打断连招
+			const AEnemy_Characte* Enemy = Cast<AEnemy_Characte>(SourceAvatar);
+			if (Enemy == nullptr || Enemy->bStaggerOnParry)
+			{
+				FGameplayTagContainer HitReactTags;
+				HitReactTags.AddTag(FMy_AuraGameplayTags::GetInstance().My_EffectGranted_HitReact);
+				const_cast<UAbilitySystemComponent*>(SourceASC)->TryActivateAbilitiesByTag(HitReactTags);
+			}
+
+			return;
+		}
+		bPlayerBlocked = true;
 	}
 
 	// 获取战斗接口用于获取角色等级等信息
@@ -308,13 +342,22 @@ void UMy_ExeCalc_Damage::Execute_Implementation(const FGameplayEffectCustomExecu
 		Damage += DamageValue * (100.f - ResistanceValue) / 100.f;
 	}
 
-	// 2. 格挡判定
-	const bool bIsBlocked = FMath::RandRange(0.f, 1.f) <= TargetBlockChance;
-	UMy_AuraAbilitySystemLibrary::SetIsBlockedHit(EffectContextHandle, bIsBlocked);
+	// 2. 格挡判定（教程的随机格挡：玩家按住格挡时不再掷骰，避免两次减伤叠加）
+	bool bIsBlocked = false;
+	if (!bPlayerBlocked)
+	{
+		bIsBlocked = FMath::RandRange(0.f, 1.f) <= TargetBlockChance;
+	}
+	UMy_AuraAbilitySystemLibrary::SetIsBlockedHit(EffectContextHandle, bIsBlocked || bPlayerBlocked);
 	if (bIsBlocked)
 	{
 		// 格挡成功，伤害减半
 		Damage *= 0.5f;
+	}
+	if (bPlayerBlocked)
+	{
+		// 玩家格挡：吃 20% 伤害
+		Damage *= 0.2f;
 	}
 	// 3. 护甲穿透计算
 	// 计算实际护甲穿透效果(限制在0-1范围内)

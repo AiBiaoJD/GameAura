@@ -62,6 +62,9 @@ public:
 	// 闪避（技能树外的常驻能力，不占主动技能槽）
 	FGameplayTag My_InputTag_Dodge;
 
+	// 格挡（技能树外的常驻能力，不占主动技能槽）
+	FGameplayTag My_InputTag_Block;
+
 
 	// ===== 三、伤害与减益 Damage / Debuff =====
 
@@ -111,6 +114,7 @@ public:
 	FGameplayTag My_Abilities_Summon; // 敌人召唤
 	FGameplayTag My_Abilities_HitReact; // 受击，暂时没使用
 	FGameplayTag My_Abilities_Dodge; // 闪避，绑 My_InputTag.Dodge
+	FGameplayTag My_Abilities_Block; // 格挡，绑 My_InputTag.Block
 
 	// ---- 4.3 空技能哨兵 ----
 	// 表示"这个槽位没有技能"，等价于 AbilityTag 的 nullptr。
@@ -174,12 +178,15 @@ public:
 	FGameplayTag My_State_Dead;
 	FGameplayTag My_State_HitStun;
 	FGameplayTag My_State_Invulnerable;
+	FGameplayTag My_State_Blocking;      // 按住格挡中（My_GA_Block 的 ActivationOwnedTags）
+	FGameplayTag My_State_ParryWindow;   // 弹反窗口（按下格挡后 0.18s 内）
 
 
 	// ===== 十、事件 Event =====
 	// 一次性 GameplayEvent：ASC->HandleGameplayEvent / WaitGameplayEvent 接
 
 	FGameplayTag My_Event_PerfectDodge; // 无敌帧 + 闪避中挡掉一次伤害（完美闪避），发给闪避 GA
+	FGameplayTag My_Event_PerfectBlock; // 弹反窗口内挡掉一次伤害（完美格挡）
 
 
 	TMap<FGameplayTag, FGameplayTag> DamageToResistance;

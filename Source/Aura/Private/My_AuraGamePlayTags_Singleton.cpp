@@ -78,6 +78,7 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	GameplayTagsInstance.My_InputTag_Passive_1 = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_InputTag.Passive.1"), FString("Passive Input 1 just for Ability"));
 	GameplayTagsInstance.My_InputTag_Passive_2 = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_InputTag.Passive.2"), FString("Passive Input 2 just for Ability"));
 	GameplayTagsInstance.My_InputTag_Dodge = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_InputTag.Dodge"), FString("Dodge Input."));
+	GameplayTagsInstance.My_InputTag_Block = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_InputTag.Block"), FString("Block Input."));
 
 	/*
 	* Effect SetbyCaller Tag
@@ -196,6 +197,11 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	GameplayTagsInstance.My_Abilities_Dodge = UGameplayTagsManager::Get().AddNativeGameplayTag(
 		FName("My_Abilities.Dodge"),
 		FString("Dodge Ability Tag")
+	);
+
+	GameplayTagsInstance.My_Abilities_Block = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Abilities.Block"),
+		FString("Block Ability Tag")
 	);
 
 	GameplayTagsInstance.My_Abilities_None = UGameplayTagsManager::Get().AddNativeGameplayTag(
@@ -389,6 +395,14 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 		FName("My_State.Invulnerable"),
 		FString("Invulnerable State (i-frame)")
 	);
+	GameplayTagsInstance.My_State_Blocking = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_State.Blocking"),
+		FString("Blocking State")
+	);
+	GameplayTagsInstance.My_State_ParryWindow = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_State.ParryWindow"),
+		FString("Parry Window State")
+	);
 
 	/*
 	* Event Tags（一次性 GameplayEvent）
@@ -396,6 +410,10 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	GameplayTagsInstance.My_Event_PerfectDodge = UGameplayTagsManager::Get().AddNativeGameplayTag(
 		FName("My_Event.PerfectDodge"),
 		FString("Perfect Dodge Triggered Event")
+	);
+	GameplayTagsInstance.My_Event_PerfectBlock = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Event.PerfectBlock"),
+		FString("Perfect Block Triggered Event")
 	);
 
 

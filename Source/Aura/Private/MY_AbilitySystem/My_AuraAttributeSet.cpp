@@ -202,9 +202,10 @@ void UMy_AuraAttributeSet::HandleIncomingDamage(const FMy_EffectProperties& Prop
 		const bool bCritical = UMy_AuraAbilitySystemLibrary::IsCriticalHit(Props.EffectContextHandle);
 		ShowDamageText(Props, LocalIncomingDamage, bBlock, bCritical);
 
-		// 近战（物理）伤害才播飙血：完美闪避 / 完美弹反 / 格挡免伤在 ExecCalc 早退，进不到这里
+		// 近战（物理）伤害才播飙血：完美闪避 / 完美格挡在 ExecCalc 早退（不产生 IncomingDamage），进不到这里；
+		// 普通格挡（玩家按住，×0.2）和教程随机格挡（BlockChance）都真扣血、能进到这里，但 IsBlockedHit = true → 不播飙血
 		const FGameplayTag DamageType = UMy_AuraAbilitySystemLibrary::GetDamageType(Props.EffectContextHandle);
-		if (DamageType.MatchesTag(FMy_AuraGameplayTags::GetInstance().My_DamageType_Physical) && Props.TargetASC != nullptr)
+		if (!bBlock && DamageType.MatchesTag(FMy_AuraGameplayTags::GetInstance().My_DamageType_Physical) && Props.TargetASC != nullptr)
 		{
 			const FGameplayTag CueTag = FGameplayTag::RequestGameplayTag(FName("GameplayCue.My_MeleeImpact"));
 

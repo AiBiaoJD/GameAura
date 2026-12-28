@@ -53,6 +53,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "My_Character|Enemy|Combat", meta = (ToolTip = "【仅敌人】运行时受击状态，不用手改。"))
 	bool bHitReacting = false;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Combat", meta = (ToolTip = "【仅敌人】被完美格挡时是否吃受击硬直。Boss 取消勾选：弹反只免伤、不打断连招。"))
+	bool bStaggerOnParry = true;
+
 
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Combat", meta = (ToolTip = "【仅敌人】死亡后尸体存在时长（秒）。"))
