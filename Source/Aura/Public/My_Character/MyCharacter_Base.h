@@ -91,7 +91,7 @@ public:
 
 	/** Combat interface **/
 	virtual UAnimMontage* GetHitReactMontage_Implementation() override;
-	virtual FVector GetWeaponSockLocation_Implementation(const FGameplayTag& MontageTag) override;
+	virtual FVector GetWeaponSockLocation_Implementation(const FGameplayTag& SocketTag) override;
 	virtual void Die(const FVector& DeathImpulse) override;
 	virtual bool IsDead_Implementation() const override;
 	virtual AActor* GetAvatar_Implementation() override;
@@ -189,6 +189,7 @@ protected:
 	TObjectPtr<UMaterialInstance> DissolveMaterialInstance;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Common|Dissolve", meta = (ToolTip = "【通用】武器死亡溶解材质。"))
 	TObjectPtr<UMaterialInstance> WeaponDissolveMaterialInstance;
+
 
 	/* ---- 特效 / 音效 ---- */
 

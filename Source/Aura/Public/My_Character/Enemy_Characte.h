@@ -56,6 +56,31 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Combat", meta = (ToolTip = "【仅敌人】被完美格挡时是否吃受击硬直。Boss 取消勾选：弹反只免伤、不打断连招。"))
 	bool bStaggerOnParry = true;
 
+	// ===== Boss 用（普通小怪保持默认即可）=====
+
+	/** 【仅 Boss】血量降到 EnrageHealthPercent 时自动激活 My_Abilities.Boss.Enrage 进入 Phase 2 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Boss", meta = (ToolTip = "【仅 Boss】血量降到阈值时自动发怒（激活 My_Abilities.Boss.Enrage）"))
+	bool bCanEnrage = false;
+
+	/** 【仅 Boss】发怒血量阈值（占最大血量比例，0.5 = 50%） */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Boss", meta = (ToolTip = "【仅 Boss】发怒血量比例阈值"))
+	float EnrageHealthPercent = 0.5f;
+
+	/** 削韧阈值：这次伤害的 PoiseDamage >= 阈值才触发 HitReact（0 = 任何伤害都硬直，小怪默认行为不变） */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Boss", meta = (ToolTip = "削韧阈值：PoiseDamage >= 这个值才被打断（0 = 任何伤害都硬直）"))
+	float PoiseThreshold = 0.f;
+
+	/** 发怒后（My_State.Enraged）的削韧阈值：更高 = Hyper Armor，轻攻击打不断（弹反/蓄力/超载仍可打断） */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Boss", meta = (ToolTip = "发怒后的削韧阈值（Hyper Armor）：更高更难打断"))
+	float EnragedPoiseThreshold = 30.f;
+
+	/** 运行时：发怒只触发一次（ResetBoss 里清掉） */
+	UPROPERTY(BlueprintReadOnly, Category = "My_Character|Enemy|Boss")
+	bool bEnrageTriggered = false;
+
+	/** 削韧判定：发怒后（My_State.Enraged）用 EnragedPoiseThreshold，否则用 PoiseThreshold */
+	bool CanBeInterruptedByPoise(float PoiseDamage) const;
+
 
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "My_Character|Enemy|Combat", meta = (ToolTip = "【仅敌人】死亡后尸体存在时长（秒）。"))

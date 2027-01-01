@@ -14,6 +14,8 @@
 #include "My_Interraction/My_CombatInterface.h"
 #include "My_Interraction/My_PlayerInterface.h"
 #include "My_Character/MyCharacter_Base.h"
+#include "My_Character/Enemy_Characte.h"
+#include "My_Character/Enemy_BossCharacter.h"
 #include "TimerManager.h"
 #include "Net/UnrealNetwork.h"
 
@@ -164,91 +166,168 @@ void UMy_AuraAttributeSet::PostGameplayEffectExecute(const struct FGameplayEffec
 	}
 }
 
+/* =====================================================================
+ * 受击结算管线（HandleIncomingDamage，唯一入口）：
+ *   阶段 0  取伤害 + 清零 IncomingDamage（这个属性只在服务器变化）
+ *   阶段 1  扣血：Health -= 伤害，钳制到 0..MaxHealth
+ *   阶段 2  分流：致命 → Die(死亡冲量) + 发 XP；存活 → HitReact（削韧阈值判定）+ 击退
+ *   阶段 3  Boss 逻辑：血量首次 ≤ 阈值 → 发怒 GA；按伤害累积记仇恨（Threat）
+ *   阶段 4  表现：飘字 + 飙血 Cue（仅物理伤害且未被格挡）
+ *   阶段 5  Debuff：ExecCalc 掷骰成功 → 挂动态 GE
+ * 注意：完美闪避 / 完美格挡在 ExecCalc 早退，不产生 IncomingDamage，根本进不到这里。
+ * ===================================================================== */
+
 void UMy_AuraAttributeSet::HandleIncomingDamage(const FMy_EffectProperties& Props)
 {
+	// ===== 阶段 0：取伤害 + 清零 =====
 	const float LocalIncomingDamage = GetIncomingDamage();
 	SetIncomingDamage(0.f);
-	if (LocalIncomingDamage > 0.f)
+	if (LocalIncomingDamage <= 0.f)
 	{
-		const float NewHealth = GetHealth() - LocalIncomingDamage;
-		SetHealth(FMath::Clamp(NewHealth, 0.f, GetMaxHealth()));
-		const bool bFatal = NewHealth <= 0.f;
-		if (bFatal)
-		{
-			// ★ 从 Context 取 ExecCalc/Param 传来的死亡冲量
-			const FVector DeathImpulse = UMy_AuraAbilitySystemLibrary::GetDeathImpulse(Props.EffectContextHandle);
+		return;
+	}
 
-			IMy_CombatInterface* CombatInterface = Cast<IMy_CombatInterface>(Props.TargetAvatarActor);
-			if (CombatInterface)
-			{
-				CombatInterface->Die(DeathImpulse);
-			}
-			SendXPEvent(Props);
+	// ===== 阶段 1：扣血 =====
+	float NewHealth = 0.f;
+	bool bFatal = false;
+	ApplyHealthLoss(LocalIncomingDamage, NewHealth, bFatal);
+
+	// ===== 阶段 2：致命 / 存活 分流 =====
+	AEnemy_Characte* Enemy = Cast<AEnemy_Characte>(Props.TargetAvatarActor);
+	if (bFatal)
+	{
+		HandleFatalDamage(Props);
+	}
+	else
+	{
+		HandleSurvivingDamage(Props, Enemy);
+	}
+
+	// ===== 阶段 3：Boss 逻辑（发怒 / 仇恨）=====
+	HandleBossLogic(Props, Enemy, LocalIncomingDamage, NewHealth, bFatal);
+
+	// ===== 阶段 4：表现（飘字 + 飙血 Cue）=====
+	ShowDamageFeedback(Props, LocalIncomingDamage);
+
+	// ===== 阶段 5：Debuff（ExecCalc 掷骰成功才挂动态 GE）=====
+	if (UMy_AuraAbilitySystemLibrary::IsSuccessfulDebuff(Props.EffectContextHandle))
+	{
+		Debuff(Props);
+	}
+}
+
+/* 阶段 1：扣血 */
+void UMy_AuraAttributeSet::ApplyHealthLoss(float InDamage, float& OutNewHealth, bool& bOutFatal)
+{
+	const float NewHealth = GetHealth() - InDamage;
+	SetHealth(FMath::Clamp(NewHealth, 0.f, GetMaxHealth()));
+	OutNewHealth = NewHealth;
+	bOutFatal = NewHealth <= 0.f;
+}
+
+/* 阶段 2a：致命 → 死亡（带 Context 里的死亡冲量）+ 发 XP */
+void UMy_AuraAttributeSet::HandleFatalDamage(const FMy_EffectProperties& Props)
+{
+	const FVector DeathImpulse = UMy_AuraAbilitySystemLibrary::GetDeathImpulse(Props.EffectContextHandle);
+	if (IMy_CombatInterface* CombatInterface = Cast<IMy_CombatInterface>(Props.TargetAvatarActor))
+	{
+		CombatInterface->Die(DeathImpulse);
+	}
+	SendXPEvent(Props);
+}
+
+/* 阶段 2b：存活 → 受击硬直（削韧阈值判定）+ 击退 */
+void UMy_AuraAttributeSet::HandleSurvivingDamage(const FMy_EffectProperties& Props, AEnemy_Characte* Enemy)
+{
+	// 削韧：PoiseDamage >= 阈值才触发 HitReact（小怪阈值 0 = 任何伤害都硬直；Boss 发怒后阈值更高 = Hyper Armor）
+	const float PoiseDamage = UMy_AuraAbilitySystemLibrary::GetPoiseDamage(Props.EffectContextHandle);
+	if (Enemy == nullptr || Enemy->CanBeInterruptedByPoise(PoiseDamage))
+	{
+		FGameplayTagContainer TagContainer;
+		TagContainer.AddTag(FMy_AuraGameplayTags::GetInstance().My_EffectGranted_HitReact);
+		Props.TargetASC->TryActivateAbilitiesByTag(TagContainer);
+	}
+
+	const FVector Knockback = UMy_AuraAbilitySystemLibrary::GetKnockback(Props.EffectContextHandle);
+	if (!Knockback.IsNearlyZero(1.f) && Props.TargetCharacter != nullptr)
+	{
+		Props.TargetCharacter->LaunchCharacter(Knockback, true, true);
+	}
+}
+
+/* 阶段 3：Boss 逻辑 —— 发怒触发 + 仇恨累积 */
+void UMy_AuraAttributeSet::HandleBossLogic(const FMy_EffectProperties& Props, AEnemy_Characte* Enemy, float InDamage, float NewHealth, bool bFatal)
+{
+	// 发怒（Phase 2）：血量首次降到阈值以下 → 激活发怒 GA（bEnrageTriggered 保证只触发一次）
+	if (!bFatal && Enemy != nullptr && Enemy->bCanEnrage && !Enemy->bEnrageTriggered
+		&& NewHealth <= GetMaxHealth() * Enemy->EnrageHealthPercent)
+	{
+		Enemy->bEnrageTriggered = true;
+		FGameplayTagContainer EnrageTags;
+		EnrageTags.AddTag(FMy_AuraGameplayTags::GetInstance().My_Abilities_Boss_Enrage);
+		Props.TargetASC->TryActivateAbilitiesByTag(EnrageTags);
+	}
+
+	// 联机仇恨：Boss 按伤害累积记仇（双人时打得多的人优先被追）
+	if (AEnemy_BossCharacter* Boss = Cast<AEnemy_BossCharacter>(Enemy))
+	{
+		Boss->AddThreat(Props.SourceAvatarActor, InDamage);
+	}
+}
+
+/* 阶段 4：表现 —— 飘字 + 飙血 Cue */
+void UMy_AuraAttributeSet::ShowDamageFeedback(const FMy_EffectProperties& Props, float InDamage)
+{
+	const bool bBlock = UMy_AuraAbilitySystemLibrary::IsBlockedHit(Props.EffectContextHandle);
+	const bool bCritical = UMy_AuraAbilitySystemLibrary::IsCriticalHit(Props.EffectContextHandle);
+	ShowDamageText(Props, InDamage, bBlock, bCritical);
+
+	// 近战（物理）伤害且未被格挡才播飙血；完美闪避/完美格挡在 ExecCalc 早退，进不到这里
+	const FGameplayTag DamageType = UMy_AuraAbilitySystemLibrary::GetDamageType(Props.EffectContextHandle);
+	if (!bBlock && DamageType.MatchesTag(FMy_AuraGameplayTags::GetInstance().My_DamageType_Physical) && Props.TargetASC != nullptr)
+	{
+		PlayMeleeImpactCue(Props);
+	}
+}
+
+/* 阶段 4 细节：飙血 Cue（按当前播放的攻击蒙太奇反查 MontageTag，给 Cue 找受击 Socket / 音效） */
+void UMy_AuraAttributeSet::PlayMeleeImpactCue(const FMy_EffectProperties& Props)
+{
+	const FGameplayTag CueTag = FGameplayTag::RequestGameplayTag(FName("GameplayCue.My_MeleeImpact"));
+
+	FGameplayCueParameters CueParams;
+	CueParams.Instigator = Props.SourceCharacter;
+	CueParams.EffectCauser = Props.SourceCharacter;
+	CueParams.Location = Props.TargetAvatarActor ? Props.TargetAvatarActor->GetActorLocation() : FVector::ZeroVector;
+	CueParams.MatchedTagName = CueTag;
+	CueParams.OriginalTag = CueTag;
+
+	// Cue 按 AggregatedSourceTags 里的 Tag 找攻击蒙太奇（SocketTag / ImpactSound）；
+	// 每个敌人有自己的 AttackMontage 数组（哥布林单招式 / 巨石恶魔左右手），
+	// 用「当前正在播的蒙太奇」反查这次用的是哪个 MontageTag；查不到再退回第一个。
+	if (Props.SourceCharacter && Props.SourceCharacter->Implements<UMy_CombatInterface>())
+	{
+		const UAnimMontage* CurrentMontage = Props.SourceCharacter->GetCurrentMontage();
+		const TArray<FMy_TaggedMontage> AttackMontages = IMy_CombatInterface::Execute_GetAttackMontage(Props.SourceCharacter);
+
+		const FMy_TaggedMontage* Matched = nullptr;
+		if (CurrentMontage != nullptr)
+		{
+			Matched = AttackMontages.FindByPredicate(
+				[CurrentMontage](const FMy_TaggedMontage& TaggedMontage) { return TaggedMontage.Montage == CurrentMontage; });
 		}
-		else
+		if (Matched == nullptr && AttackMontages.Num() > 0)
 		{
-			FGameplayTagContainer TagContainer;
-			TagContainer.AddTag(FMy_AuraGameplayTags::GetInstance().My_EffectGranted_HitReact);
-			Props.TargetASC->TryActivateAbilitiesByTag(TagContainer);
-
-			const FVector Knockback = UMy_AuraAbilitySystemLibrary::GetKnockback(Props.EffectContextHandle);
-			if (!Knockback.IsNearlyZero(1.f))
-			{
-				Props.TargetCharacter->LaunchCharacter(Knockback, true, true);
-			}
+			Matched = &AttackMontages[0];
 		}
-
-		const bool bBlock = UMy_AuraAbilitySystemLibrary::IsBlockedHit(Props.EffectContextHandle);
-		const bool bCritical = UMy_AuraAbilitySystemLibrary::IsCriticalHit(Props.EffectContextHandle);
-		ShowDamageText(Props, LocalIncomingDamage, bBlock, bCritical);
-
-		// 近战（物理）伤害才播飙血：完美闪避 / 完美格挡在 ExecCalc 早退（不产生 IncomingDamage），进不到这里；
-		// 普通格挡（玩家按住，×0.2）和教程随机格挡（BlockChance）都真扣血、能进到这里，但 IsBlockedHit = true → 不播飙血
-		const FGameplayTag DamageType = UMy_AuraAbilitySystemLibrary::GetDamageType(Props.EffectContextHandle);
-		if (!bBlock && DamageType.MatchesTag(FMy_AuraGameplayTags::GetInstance().My_DamageType_Physical) && Props.TargetASC != nullptr)
+		if (Matched != nullptr)
 		{
-			const FGameplayTag CueTag = FGameplayTag::RequestGameplayTag(FName("GameplayCue.My_MeleeImpact"));
-
-			FGameplayCueParameters CueParams;
-			CueParams.Instigator = Props.SourceCharacter;
-			CueParams.EffectCauser = Props.SourceCharacter;
-			CueParams.Location = Props.TargetAvatarActor ? Props.TargetAvatarActor->GetActorLocation() : FVector::ZeroVector;
-			CueParams.MatchedTagName = CueTag;
-			CueParams.OriginalTag = CueTag;
-
-			// Cue 里按 AggregatedSourceTags 里的 Tag 找攻击蒙太奇（SocketTag / ImpactSound）。
-			// 每个敌人有自己的 AttackMontage 数组（哥布林单招式 / 巨石恶魔左右手），
-			// 用「当前正在播的蒙太奇」反查这次用的是哪个 MontageTag；查不到再退回第一个。
-			if (Props.SourceCharacter && Props.SourceCharacter->Implements<UMy_CombatInterface>())
-			{
-				const UAnimMontage* CurrentMontage = Props.SourceCharacter->GetCurrentMontage();
-				const TArray<FMy_TaggedMontage> AttackMontages = IMy_CombatInterface::Execute_GetAttackMontage(Props.SourceCharacter);
-
-				const FMy_TaggedMontage* Matched = nullptr;
-				if (CurrentMontage != nullptr)
-				{
-					Matched = AttackMontages.FindByPredicate(
-						[CurrentMontage](const FMy_TaggedMontage& TaggedMontage) { return TaggedMontage.Montage == CurrentMontage; });
-				}
-				if (Matched == nullptr && AttackMontages.Num() > 0)
-				{
-					Matched = &AttackMontages[0];
-				}
-				if (Matched != nullptr)
-				{
-					CueParams.AggregatedSourceTags.AddTag(Matched->MontageTag);
-					CueParams.AggregatedTargetTags.AddTag(Matched->MontageTag);
-				}
-			}
-
-			Props.TargetASC->ExecuteGameplayCue(CueTag, CueParams);
-		}
-
-		if (UMy_AuraAbilitySystemLibrary::IsSuccessfulDebuff(Props.EffectContextHandle))
-		{
-			Debuff(Props);
+			CueParams.AggregatedSourceTags.AddTag(Matched->MontageTag);
+			CueParams.AggregatedTargetTags.AddTag(Matched->MontageTag);
 		}
 	}
+
+	Props.TargetASC->ExecuteGameplayCue(CueTag, CueParams);
 }
 
 void UMy_AuraAttributeSet::Debuff(const FMy_EffectProperties& Props)

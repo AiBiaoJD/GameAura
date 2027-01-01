@@ -85,11 +85,15 @@ bool FMY_AuraGamePlayEffectContext::NetSerialize(FArchive& Ar, class UPackageMap
 		{
 			RepBits |= 1 << 19;
 		}
+		if (PoiseDamage > 0.f)
+		{
+			RepBits |= 1 << 20;
+		}
 	}
 
-	// ★★ 位数 = 最大位号 + 1。当前最大位号是 19，所以写 20。
+	// ★★ 位数 = 最大位号 + 1。当前最大位号是 20，所以写 21。
 	//     加了新字段却忘了改这里 -> 新字段静默丢失（不报错，只是客户端收不到）
-	Ar.SerializeBits(&RepBits, 20);
+	Ar.SerializeBits(&RepBits, 21);
 
 	if (RepBits & (1 << 0))
 	{
@@ -183,6 +187,10 @@ bool FMY_AuraGamePlayEffectContext::NetSerialize(FArchive& Ar, class UPackageMap
 		if (RepBits & (1 << 19))
 		{
 			RadialDamageOrigin.NetSerialize(Ar, Map, bOutSuccess);
+		}
+		if (RepBits & (1 << 20))
+		{
+			Ar << PoiseDamage;
 		}
 	}
 	if (Ar.IsLoading())

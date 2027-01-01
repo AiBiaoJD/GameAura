@@ -154,306 +154,272 @@ static void My_DetermineDebuff(const FGameplayEffectCustomExecutionParameters& E
 	}
 }
 
+/* =====================================================================
+ * 伤害结算管线（唯一入口 Execute_Implementation）：
+ *   阶段 0  取上下文 + 空指针守卫
+ *   阶段 1  防御判定：无敌帧 / 完美格挡（命中被吃掉 → 早退，不输出 IncomingDamage）
+ *   阶段 2  捕获属性（攻/防双方）
+ *   阶段 3  Debuff 判定（掷骰 + 写 Context）
+ *   阶段 4  伤害计算：4.1 抗性 → 4.2 格挡 → 4.3 护甲 → 4.4 暴击 → 4.5 径向衰减
+ *   阶段 5  输出 IncomingDamage
+ * 每个阶段一个 static 函数，只读写 FMy_DamageCalcContext；加新规则往对应阶段里加。
+ * ===================================================================== */
+
+namespace
+{
+	/** 一次结算的上下文：步骤之间传它，避免 Execute_Implementation 里散落一堆局部变量 */
+	struct FMy_DamageCalcContext
+	{
+		const UAbilitySystemComponent* SourceASC = nullptr;
+		UAbilitySystemComponent* TargetASC = nullptr;
+		AActor* SourceAvatar = nullptr;
+		AActor* TargetAvatar = nullptr;
+
+		const FGameplayEffectSpec* Spec = nullptr;
+		FGameplayEffectContextHandle EffectContextHandle;
+		FAggregatorEvaluateParameters EvaluateParameters;
+
+		int32 SourceLevel = 1;
+		int32 TargetLevel = 1;
+
+		bool bUnblockable = false;   // 危招（GE DynamicAssetTags 带 My_Attack.Unblockable）：不可格挡
+		bool bPlayerBlocked = false; // 玩家按住普通格挡（×0.2）
+		bool bIsBlocked = false;     // 本次被格挡（随机格挡或玩家格挡）→ 不暴击
+
+		// 目标属性
+		float TargetBlockChance = 0.f;
+		float TargetArmor = 0.f;
+		float TargetCriticalHitResistance = 0.f;
+		float TargetFireResistance = 0.f;
+		float TargetLightingResistance = 0.f;
+		float TargetArcaneResistance = 0.f;
+		float TargetPhysicalResistance = 0.f;
+
+		// 源属性
+		float SourceArmorPenetration = 0.f;
+		float SourceCriticalHitChance = 0.f;
+		float SourceCriticalHitDamage = 1.f;
+
+		float Damage = 0.f;
+	};
+
+	/* 阶段 1：防御判定。
+	 * 返回 true = 这次攻击被吃掉：不输出 IncomingDamage → PostGameplayEffectExecute / HandleIncomingDamage 都不跑
+	 *   - 无敌帧（My_State.Invulnerable）：整下落空；闪避中（My_State.Dodging）→ 发完美闪避事件
+	 *   - 完美格挡（Blocking + ParryWindow）：免伤 + 发完美格挡事件 + 攻击者吃 HitReact；危招不可格挡
+	 *   - 普通格挡（只有 Blocking）：记 bPlayerBlocked，×0.2 留到阶段 4.2
+	 * 放在 Debuff 掷骰 / 径向伤害之前：早退才能保证「这一下完全没打中」 */
+	static bool My_HandleDefense(FMy_DamageCalcContext& Ctx)
+	{
+		const FMy_AuraGameplayTags& Tags = FMy_AuraGameplayTags::GetInstance();
+
+		if (Ctx.TargetASC->HasMatchingGameplayTag(Tags.My_State_Invulnerable))
+		{
+			if (Ctx.TargetASC->HasMatchingGameplayTag(Tags.My_State_Dodging))
+			{
+				FGameplayEventData Payload;
+				Payload.EventTag = Tags.My_Event_PerfectDodge;
+				Payload.Instigator = Ctx.SourceAvatar;
+				Payload.Target = Ctx.TargetAvatar;
+				Ctx.TargetASC->HandleGameplayEvent(Payload.EventTag, &Payload);
+			}
+			return true;
+		}
+
+		if (!Ctx.bUnblockable && Ctx.TargetASC->HasMatchingGameplayTag(Tags.My_State_Blocking))
+		{
+			if (Ctx.TargetASC->HasMatchingGameplayTag(Tags.My_State_ParryWindow))
+			{
+				// 完美格挡：事件给格挡 GA，由它在拥有者本机播 Cue（不走 ExecuteGameplayCue 多播）
+				FGameplayEventData Payload;
+				Payload.EventTag = Tags.My_Event_PerfectBlock;
+				Payload.Instigator = Ctx.SourceAvatar;
+				Payload.Target = Ctx.TargetAvatar;
+				Ctx.TargetASC->HandleGameplayEvent(Payload.EventTag, &Payload);
+
+				// 攻击者吃硬直（Boss 可关 bStaggerOnParry：弹反只免伤不打断连招）
+				const AEnemy_Characte* Enemy = Cast<AEnemy_Characte>(Ctx.SourceAvatar);
+				if (Enemy == nullptr || Enemy->bStaggerOnParry)
+				{
+					FGameplayTagContainer HitReactTags;
+					HitReactTags.AddTag(Tags.My_EffectGranted_HitReact);
+					const_cast<UAbilitySystemComponent*>(Ctx.SourceASC)->TryActivateAbilitiesByTag(HitReactTags);
+				}
+				return true;
+			}
+			Ctx.bPlayerBlocked = true;
+		}
+		return false;
+	}
+
+	/* 阶段 2：捕获攻/防双方属性，并做非负钳制 */
+	static void My_CaptureAttributes(const FGameplayEffectCustomExecutionParameters& ExecutionParams, FMy_DamageCalcContext& Ctx)
+	{
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().BlockChanceDef, Ctx.EvaluateParameters, Ctx.TargetBlockChance);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().ArmorDef, Ctx.EvaluateParameters, Ctx.TargetArmor);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().CriticalHitResistanceDef, Ctx.EvaluateParameters, Ctx.TargetCriticalHitResistance);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().ArmorPenetrationDef, Ctx.EvaluateParameters, Ctx.SourceArmorPenetration);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().CriticalHitChanceDef, Ctx.EvaluateParameters, Ctx.SourceCriticalHitChance);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().CriticalHitDamageDef, Ctx.EvaluateParameters, Ctx.SourceCriticalHitDamage);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().FireResistanceDef, Ctx.EvaluateParameters, Ctx.TargetFireResistance);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().LightingResistanceDef, Ctx.EvaluateParameters, Ctx.TargetLightingResistance);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().ArcaneResistanceDef, Ctx.EvaluateParameters, Ctx.TargetArcaneResistance);
+		ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().PhysicalResistanceDef, Ctx.EvaluateParameters, Ctx.TargetPhysicalResistance);
+
+		Ctx.TargetBlockChance = FMath::Max(0.f, Ctx.TargetBlockChance);
+		Ctx.TargetArmor = FMath::Max(0.f, Ctx.TargetArmor);
+		Ctx.TargetCriticalHitResistance = FMath::Max(0.f, Ctx.TargetCriticalHitResistance);
+		Ctx.SourceArmorPenetration = FMath::Max(0.f, Ctx.SourceArmorPenetration);
+		Ctx.SourceCriticalHitChance = FMath::Max(0.f, Ctx.SourceCriticalHitChance);
+		Ctx.SourceCriticalHitDamage = FMath::Max(1.f, Ctx.SourceCriticalHitDamage); // 暴击伤害至少 1 倍
+		Ctx.TargetFireResistance = FMath::Max(0.f, Ctx.TargetFireResistance);
+		Ctx.TargetLightingResistance = FMath::Max(0.f, Ctx.TargetLightingResistance);
+		Ctx.TargetArcaneResistance = FMath::Max(0.f, Ctx.TargetArcaneResistance);
+		Ctx.TargetPhysicalResistance = FMath::Max(0.f, Ctx.TargetPhysicalResistance);
+	}
+
+	/* 阶段 4.1：抗性。4 种伤害类型各自的 SetByCaller 数值 × 目标对应抗性，累加到 Damage */
+	static void My_ApplyResistance(FMy_DamageCalcContext& Ctx)
+	{
+		const FMy_AuraGameplayTags& Tags = FMy_AuraGameplayTags::GetInstance();
+		for (const auto& Pair : Tags.DamageToResistance)
+		{
+			const float DamageValue = Ctx.Spec->GetSetByCallerMagnitude(Pair.Key, false, 0.f);
+			float ResistanceValue = 0.f;
+			if (Pair.Value == Tags.My_Attribute_Secondary_Resistance_Fire) { ResistanceValue = Ctx.TargetFireResistance; }
+			else if (Pair.Value == Tags.My_Attribute_Secondary_Resistance_Lighting) { ResistanceValue = Ctx.TargetLightingResistance; }
+			else if (Pair.Value == Tags.My_Attribute_Secondary_Resistance_Arcane) { ResistanceValue = Ctx.TargetArcaneResistance; }
+			else if (Pair.Value == Tags.My_Attribute_Secondary_Resistance_Physical) { ResistanceValue = Ctx.TargetPhysicalResistance; }
+			else { UE_LOG(LogTemp, Warning, TEXT("Unknown damage resistance type: %s"), *Pair.Value.ToString()); }
+			ResistanceValue = FMath::Clamp(ResistanceValue, 0.f, 95.f);
+			Ctx.Damage += DamageValue * (100.f - ResistanceValue) / 100.f;
+		}
+	}
+
+	/* 阶段 4.2：格挡。玩家按住普通格挡时不再掷骰（避免两次减伤叠加） */
+	static void My_ApplyBlock(FMy_DamageCalcContext& Ctx)
+	{
+		Ctx.bIsBlocked = false;
+		if (!Ctx.bPlayerBlocked)
+		{
+			Ctx.bIsBlocked = FMath::RandRange(0.f, 1.f) <= Ctx.TargetBlockChance;
+		}
+		UMy_AuraAbilitySystemLibrary::SetIsBlockedHit(Ctx.EffectContextHandle, Ctx.bIsBlocked || Ctx.bPlayerBlocked);
+		if (Ctx.bIsBlocked) { Ctx.Damage *= 0.5f; }       // 随机格挡：减半
+		if (Ctx.bPlayerBlocked) { Ctx.Damage *= 0.2f; }  // 玩家格挡：吃 20%
+	}
+
+	/* 阶段 4.3：护甲穿透 → 护甲减伤（减伤上限 95%，避免完全免疫） */
+	static void My_ApplyArmor(FMy_DamageCalcContext& Ctx)
+	{
+		UMy_CharacterClassInfo* CharacterClassInfo = UMy_AuraAbilitySystemLibrary::GetCharacterClassInfo(Ctx.SourceAvatar);
+		FRealCurve* ArmorPenetrationCurve = CharacterClassInfo->DamageCalculationCoefficients->FindCurve(FName("ArmorPenetration"), FString());
+		FRealCurve* EffectiveArmorCurve = CharacterClassInfo->DamageCalculationCoefficients->FindCurve(FName("EffectiveArmor"), FString());
+		const float ArmorPenetrationCoefficient = ArmorPenetrationCurve->Eval(Ctx.SourceLevel);
+		const float EffectiveArmorCoefficient = EffectiveArmorCurve->Eval(Ctx.TargetLevel);
+
+		const float EffectivePenetration = FMath::Clamp(Ctx.SourceArmorPenetration * ArmorPenetrationCoefficient, 0.f, 1.f);
+		const float EffectiveArmor = (1.f - EffectivePenetration) * Ctx.TargetArmor;
+		const float ArmorDamageReduction = FMath::Clamp(EffectiveArmor * EffectiveArmorCoefficient, 0.f, 95.f);
+		Ctx.Damage *= (100.f - ArmorDamageReduction) / 100.f;
+	}
+
+	/* 阶段 4.4：暴击（被格挡时不暴击） */
+	static void My_ApplyCritical(FMy_DamageCalcContext& Ctx)
+	{
+		if (Ctx.bIsBlocked) { return; }
+		UMy_CharacterClassInfo* CharacterClassInfo = UMy_AuraAbilitySystemLibrary::GetCharacterClassInfo(Ctx.SourceAvatar);
+		FRealCurve* CriticalHitResistanceCurve = CharacterClassInfo->DamageCalculationCoefficients->FindCurve(FName("CriticalHitResistance"), FString());
+		const float CriticalHitResistanceCoefficient = CriticalHitResistanceCurve->Eval(Ctx.TargetLevel);
+
+		const float EffectiveCritChance = FMath::Max(0.f, Ctx.SourceCriticalHitChance - Ctx.TargetCriticalHitResistance * CriticalHitResistanceCoefficient);
+		const bool bIsCritical = FMath::RandRange(0.f, 1.f) < EffectiveCritChance;
+		UMy_AuraAbilitySystemLibrary::SetIsCriticalHit(Ctx.EffectContextHandle, bIsCritical);
+		if (bIsCritical) { Ctx.Damage *= Ctx.SourceCriticalHitDamage; }
+	}
+
+	/* 阶段 4.5：径向伤害的距离衰减。
+	 * 借引擎 ApplyRadialDamageWithFalloff 算衰减（不真扣血）：它内部对目标 TakeDamage → OnDamageDelegate.Broadcast，
+	 * 先挂 lambda 按引用截住返回值，用完必须 Remove（捕获的是栈上 Ctx 的引用）。
+	 * 必须在抗性循环之外、Damage 最终值上只衰减一次。 */
+	static void My_ApplyRadialFalloff(FMy_DamageCalcContext& Ctx)
+	{
+		if (!UMy_AuraAbilitySystemLibrary::IsRadialDamage(Ctx.EffectContextHandle)) { return; }
+		if (!Ctx.TargetAvatar->Implements<UMy_CombatInterface>()) { return; }
+		IMy_CombatInterface* CombatInterface = Cast<IMy_CombatInterface>(Ctx.TargetAvatar);
+		if (CombatInterface == nullptr) { return; }
+
+		FDelegateHandle DamageHandle = CombatInterface->GetOnDamageSignature().AddLambda(
+			[&Ctx](float DamageAmount) { Ctx.Damage = DamageAmount; });
+
+		UGameplayStatics::ApplyRadialDamageWithFalloff(
+			Ctx.TargetAvatar, Ctx.Damage, 0.f,
+			UMy_AuraAbilitySystemLibrary::GetRadialDamageOrigin(Ctx.EffectContextHandle),
+			UMy_AuraAbilitySystemLibrary::GetRadialDamageInnerRadius(Ctx.EffectContextHandle),
+			UMy_AuraAbilitySystemLibrary::GetRadialDamageOuterRadius(Ctx.EffectContextHandle),
+			1.f, UDamageType::StaticClass(), TArray<AActor*>(), Ctx.SourceAvatar, nullptr);
+
+		CombatInterface->GetOnDamageSignature().Remove(DamageHandle);
+	}
+}
 
 void UMy_ExeCalc_Damage::Execute_Implementation(const FGameplayEffectCustomExecutionParameters& ExecutionParams, FGameplayEffectCustomExecutionOutput& OutExecutionOutput) const
 {
-	// 获取源和目标的能力系统组件及对应的Avatar Actor
-	const UAbilitySystemComponent* SourceASC = ExecutionParams.GetSourceAbilitySystemComponent();
-	UAbilitySystemComponent* TargetASC = ExecutionParams.GetTargetAbilitySystemComponent();
-	AActor* SourceAvatar = SourceASC ? SourceASC->GetAvatarActor() : nullptr;
-	AActor* TargetAvatar = TargetASC ? TargetASC->GetAvatarActor() : nullptr;
+	// ===== 阶段 0：取上下文 + 空指针守卫 =====
+	FMy_DamageCalcContext Ctx;
+	Ctx.SourceASC = ExecutionParams.GetSourceAbilitySystemComponent();
+	Ctx.TargetASC = ExecutionParams.GetTargetAbilitySystemComponent();
+	Ctx.SourceAvatar = Ctx.SourceASC ? Ctx.SourceASC->GetAvatarActor() : nullptr;
+	Ctx.TargetAvatar = Ctx.TargetASC ? Ctx.TargetASC->GetAvatarActor() : nullptr;
 
-	/*
-	 * 这四个指针都可能为空，而且不是理论上才可能：
-	 * GetTargetAbilitySystemComponent() 拿到的是 FActiveGameplayEffectsContainer::Owner 的
-	 * TWeakObjectPtr（见 GameplayEffectExecutionCalculation.h:187）。目标 ASC 一旦变成不可达对象
-	 * ——目标角色死亡 5 秒后 SetLifeSpan 到期被销毁，或组件 Unregister 时调了 ClearActorInfo——
-	 * 弱指针 Get() 就直接返回 nullptr；GetAvatarActor() 读的 AvatarActor 同样是弱指针，会一起变空。
-	 * 原来的 SourceAvatar->Implements<>() / TargetAvatar->Implements<>() 在空指针上调用 UObject
-	 * 成员函数就是访问违例。目标已经没了就不该再算伤害，直接返回。
-	 */
-	if (SourceASC == nullptr || TargetASC == nullptr || SourceAvatar == nullptr || TargetAvatar == nullptr)
+	// 四个指针都可能为空（目标被销毁 / 组件 Unregister 后弱指针变空）→ 直接返回，不算伤害
+	if (Ctx.SourceASC == nullptr || Ctx.TargetASC == nullptr || Ctx.SourceAvatar == nullptr || Ctx.TargetAvatar == nullptr)
 	{
 		return;
 	}
 
-	bool bPlayerBlocked = false; // 玩家按住格挡中（普通格挡，伤害 ×0.2）
+	Ctx.Spec = &ExecutionParams.GetOwningSpec();
+	Ctx.EffectContextHandle = Ctx.Spec->GetContext();
+	Ctx.EvaluateParameters.SourceTags = Ctx.Spec->CapturedSourceTags.GetAggregatedTags();
+	Ctx.EvaluateParameters.TargetTags = Ctx.Spec->CapturedTargetTags.GetAggregatedTags();
+	Ctx.bUnblockable = Ctx.Spec->GetDynamicAssetTags().HasTag(FMy_AuraGameplayTags::GetInstance().My_Attack_Unblockable);
 
-	/*
-	 * i-frame：闪避 Active 段挂的 My_State.Invulnerable 还在，这次攻击整个落空。
-	 * 直接返回、不输出 IncomingDamage —— PostGameplayEffectExecute 不会被调，
-	 * 不扣血、不出受击、不飘伤害数字，连 Debuff 判定也不走。
-	 * 放在这里（而不是最后把 Damage 改成 0）是因为后面还有 Debuff 掷骰和径向伤害回调，
-	 * 早退才能保证"这一下完全没打中"。
-	 */
-	if (TargetASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Invulnerable))
+	// 削韧：SetByCaller → Context（HandleIncomingDamage 用它和 Boss 削韧阈值比）
+	UMy_AuraAbilitySystemLibrary::SetPoiseDamage(Ctx.EffectContextHandle,
+		Ctx.Spec->GetSetByCallerMagnitude(FMy_AuraGameplayTags::GetInstance().My_EffectData_Poise, false, 0.f));
+
+	if (Ctx.SourceAvatar->Implements<UMy_CombatInterface>())
 	{
-		/*
-		 * 完美闪避：无敌帧 + 闪避中 = 闪避的无敌帧吃掉了一次本来会命中的伤害。
-		 * 给目标 ASC 发一个 GameplayEvent，闪避 GA 收到后播"完美闪避"特效（蓝色拖尾）。
-		 * 放在 return 之前：伤害照样整个落空，只是额外通知一下闪避技能
-		 */
-		if (TargetASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Dodging))
-		{
-			FGameplayEventData Payload;
-			Payload.EventTag = FMy_AuraGameplayTags::GetInstance().My_Event_PerfectDodge;
-			Payload.Instigator = SourceAvatar;
-			Payload.Target = TargetAvatar;
-			TargetASC->HandleGameplayEvent(Payload.EventTag, &Payload);
-		}
+		Ctx.SourceLevel = IMy_CombatInterface::Execute_GetPlayerLevel(Ctx.SourceAvatar);
+	}
+	if (Ctx.TargetAvatar->Implements<UMy_CombatInterface>())
+	{
+		Ctx.TargetLevel = IMy_CombatInterface::Execute_GetPlayerLevel(Ctx.TargetAvatar);
+	}
+
+	// ===== 阶段 1：防御判定（无敌帧 / 完美格挡 → 早退）=====
+	if (My_HandleDefense(Ctx))
+	{
 		return;
 	}
 
-	/*
-	 * 玩家格挡（My_State.Blocking 来自 My_GA_Block 的 ActivationOwnedTags）：
-	 *   有 ParryWindow → 完美格挡：免伤 return + 通知玩家 + 攻击者吃受击硬直（bStaggerOnParry 控制）
-	 *   只有 Blocking  → 普通格挡：记 bPlayerBlocked，伤害系数放到下面乘
-	 */
-	if (TargetASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Blocking))
-	{
-		if (TargetASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_ParryWindow))
-		{
-			/* 完美格挡：发事件给格挡 GA，由它在本机本地播 Cue（不走 ExecuteGameplayCue 多播，
-			 * 避免其他客户端也看到、也避免用服务端位置）；服务器 + 操控者在客户端时由 GA 走 RPC 通知拥有者 */
-			FGameplayEventData Payload;
-			Payload.EventTag = FMy_AuraGameplayTags::GetInstance().My_Event_PerfectBlock;
-			Payload.Instigator = SourceAvatar;
-			Payload.Target = TargetAvatar;
-			TargetASC->HandleGameplayEvent(Payload.EventTag, &Payload);
+	// ===== 阶段 2：捕获属性 =====
+	My_CaptureAttributes(ExecutionParams, Ctx);
 
-			// 攻击者吃硬直（复用受击 GA）；Boss 可以关掉 bStaggerOnParry，弹反只免伤不打断连招
-			const AEnemy_Characte* Enemy = Cast<AEnemy_Characte>(SourceAvatar);
-			if (Enemy == nullptr || Enemy->bStaggerOnParry)
-			{
-				FGameplayTagContainer HitReactTags;
-				HitReactTags.AddTag(FMy_AuraGameplayTags::GetInstance().My_EffectGranted_HitReact);
-				const_cast<UAbilitySystemComponent*>(SourceASC)->TryActivateAbilitiesByTag(HitReactTags);
-			}
+	// ===== 阶段 3：Debuff 判定（复用刚抓好的抗性值）=====
+	My_DetermineDebuff(ExecutionParams, *Ctx.Spec, Ctx.TargetFireResistance, Ctx.TargetLightingResistance, Ctx.TargetArcaneResistance, Ctx.TargetPhysicalResistance);
 
-			return;
-		}
-		bPlayerBlocked = true;
-	}
+	// ===== 阶段 4：伤害计算 =====
+	My_ApplyResistance(Ctx);    // 4.1 抗性
+	My_ApplyBlock(Ctx);         // 4.2 格挡（随机格挡 / 玩家格挡）
+	My_ApplyArmor(Ctx);         // 4.3 护甲穿透 + 护甲减伤
+	My_ApplyCritical(Ctx);      // 4.4 暴击
+	My_ApplyRadialFalloff(Ctx); // 4.5 径向伤害距离衰减
 
-	// 获取战斗接口用于获取角色等级等信息
-	int32 SourceLevel = 1;
-	if (SourceAvatar->Implements<UMy_CombatInterface>())
-	{
-		SourceLevel = IMy_CombatInterface::Execute_GetPlayerLevel(SourceAvatar);
-	}
-	int32 TargetLevel = 1;
-	if (TargetAvatar->Implements<UMy_CombatInterface>())
-	{
-		TargetLevel = IMy_CombatInterface::Execute_GetPlayerLevel(TargetAvatar);
-	}
-
-	// 获取效果规格和评估参数
-	const FGameplayEffectSpec& Spec = ExecutionParams.GetOwningSpec();
-	FGameplayEffectContextHandle EffectContextHandle = Spec.GetContext();
-	FAggregatorEvaluateParameters EvaluateParameters;
-	EvaluateParameters.SourceTags = Spec.CapturedSourceTags.GetAggregatedTags();
-	EvaluateParameters.TargetTags = Spec.CapturedTargetTags.GetAggregatedTags();
-
-	// ===== 获取所有相关属性 =====
-	// 基础伤害值
-	float Damage = 0.f;
-
-
-	// 防御方属性
-	float TargetBlockChance = 0.f; // 格挡几率
-	float TargetArmor = 0.f; // 护甲值
-	float TargetCriticalHitResistance = 0.f; // 暴击抗性
-	float TargetFireResistance = 0.f; // 火焰抗性
-	float TargetLightingResistance = 0.f; // 雷电抗性
-	float TargetArcaneResistance = 0.f; // 奥术抗性
-	float TargetPhysicalResistance = 0.f; // 物理抗性
-	// 攻击方属性
-	float SourceArmorPenetration = 0.f; // 护甲穿透
-	float SourceCriticalHitChance = 0.f; // 暴击几率
-	float SourceCriticalHitDamage = 0.f; // 暴击伤害倍率
-
-	// 从AbilitySystemComponent捕获属性值
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().BlockChanceDef, EvaluateParameters, TargetBlockChance);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().ArmorDef, EvaluateParameters, TargetArmor);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().CriticalHitResistanceDef, EvaluateParameters, TargetCriticalHitResistance);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().ArmorPenetrationDef, EvaluateParameters, SourceArmorPenetration);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().CriticalHitChanceDef, EvaluateParameters, SourceCriticalHitChance);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().CriticalHitDamageDef, EvaluateParameters, SourceCriticalHitDamage);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().FireResistanceDef, EvaluateParameters, TargetFireResistance);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().LightingResistanceDef, EvaluateParameters, TargetLightingResistance);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().ArcaneResistanceDef, EvaluateParameters, TargetArcaneResistance);
-	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(My_DamageStatics().PhysicalResistanceDef, EvaluateParameters, TargetPhysicalResistance);
-
-	// 确保所有属性值非负
-	TargetBlockChance = FMath::Max(0.f, TargetBlockChance);
-	TargetArmor = FMath::Max(0.f, TargetArmor);
-	TargetCriticalHitResistance = FMath::Max(0.f, TargetCriticalHitResistance);
-	SourceArmorPenetration = FMath::Max(0.f, SourceArmorPenetration);
-	SourceCriticalHitChance = FMath::Max(0.f, SourceCriticalHitChance);
-	SourceCriticalHitDamage = FMath::Max(1.f, SourceCriticalHitDamage); // 暴击伤害至少为1倍
-	TargetFireResistance = FMath::Max(0.f, TargetFireResistance);
-	TargetLightingResistance = FMath::Max(0.f, TargetLightingResistance);
-	TargetArcaneResistance = FMath::Max(0.f, TargetArcaneResistance);
-	TargetPhysicalResistance = FMath::Max(0.f, TargetPhysicalResistance);
-
-	// ===== Debuff 判定（放在算伤害之前；复用上面抓好的抗性值，不需要额外的 Tag->Def 映射表）=====
-	My_DetermineDebuff(ExecutionParams, Spec, TargetFireResistance, TargetLightingResistance, TargetArcaneResistance, TargetPhysicalResistance);
-
-	// ===== 获取伤害计算系数 =====
-	UMy_CharacterClassInfo* CharacterClassInfo = UMy_AuraAbilitySystemLibrary::GetCharacterClassInfo(SourceAvatar);
-	FRealCurve* ArmorPenetrationCurve = CharacterClassInfo->DamageCalculationCoefficients->FindCurve(FName("ArmorPenetration"), FString());
-	FRealCurve* EffectiveArmorCurve = CharacterClassInfo->DamageCalculationCoefficients->FindCurve(FName("EffectiveArmor"), FString());
-	FRealCurve* CriticalHitResistanceCurve = CharacterClassInfo->DamageCalculationCoefficients->FindCurve(FName("CriticalHitResistance"), FString());
-
-	// 根据角色等级获取曲线值
-	const float ArmorPenetrationCoefficient = ArmorPenetrationCurve->Eval(SourceLevel);
-	const float EffectiveArmorCoefficient = EffectiveArmorCurve->Eval(TargetLevel);
-	const float CriticalHitResistanceCoefficient = CriticalHitResistanceCurve->Eval(TargetLevel);
-
-
-	// ===== 伤害计算流程 =====
-	// 1. 抗性计算
-	for (const auto& Pair : FMy_AuraGameplayTags::GetInstance().DamageToResistance)
-	{
-		// 从这里获取之前设置的 Set By Caller 数值
-		float DamageValue = Spec.GetSetByCallerMagnitude(Pair.Key, false, 0.f);
-		float ResistanceValue = 0.f;
-		if (Pair.Value == FMy_AuraGameplayTags::GetInstance().My_Attribute_Secondary_Resistance_Fire)
-		{
-			ResistanceValue = TargetFireResistance;
-		}
-		else if (Pair.Value == FMy_AuraGameplayTags::GetInstance().My_Attribute_Secondary_Resistance_Lighting)
-		{
-			ResistanceValue = TargetLightingResistance;
-		}
-		else if (Pair.Value == FMy_AuraGameplayTags::GetInstance().My_Attribute_Secondary_Resistance_Arcane)
-		{
-			ResistanceValue = TargetArcaneResistance;
-		}
-		else if (Pair.Value == FMy_AuraGameplayTags::GetInstance().My_Attribute_Secondary_Resistance_Physical)
-		{
-			ResistanceValue = TargetPhysicalResistance;
-		}
-		else
-		{
-			UE_LOG(LogTemp, Warning, TEXT("Unknown damage resistance type: %s"), *Pair.Value.ToString());
-		}
-		ResistanceValue = FMath::Clamp(ResistanceValue, 0.f, 95.f);
-		Damage += DamageValue * (100.f - ResistanceValue) / 100.f;
-	}
-
-	// 2. 格挡判定（教程的随机格挡：玩家按住格挡时不再掷骰，避免两次减伤叠加）
-	bool bIsBlocked = false;
-	if (!bPlayerBlocked)
-	{
-		bIsBlocked = FMath::RandRange(0.f, 1.f) <= TargetBlockChance;
-	}
-	UMy_AuraAbilitySystemLibrary::SetIsBlockedHit(EffectContextHandle, bIsBlocked || bPlayerBlocked);
-	if (bIsBlocked)
-	{
-		// 格挡成功，伤害减半
-		Damage *= 0.5f;
-	}
-	if (bPlayerBlocked)
-	{
-		// 玩家格挡：吃 20% 伤害
-		Damage *= 0.2f;
-	}
-	// 3. 护甲穿透计算
-	// 计算实际护甲穿透效果(限制在0-1范围内)
-	const float EffectivePenetration = FMath::Clamp(SourceArmorPenetration * ArmorPenetrationCoefficient, 0.f, 1.f);
-	// 计算剩余有效护甲
-	const float EffectiveArmor = (1 - EffectivePenetration) * TargetArmor;
-
-	// 4. 护甲减伤计算
-	// 计算护甲提供的伤害减免百分比(限制在0%-95%之间，避免完全免疫)
-	const float ArmorDamageReduction = FMath::Clamp(EffectiveArmor * EffectiveArmorCoefficient, 0.f, 95.f);
-	// 应用护甲减伤
-	Damage *= (100 - ArmorDamageReduction) / 100.f;
-
-	// 5. 暴击判定与计算 
-	if (!bIsBlocked) // 通常格挡攻击不会暴击
-	{
-		// 计算实际暴击几率(考虑目标的暴击抗性)
-		const float EffectiveCritChance = FMath::Max(0.f, SourceCriticalHitChance - TargetCriticalHitResistance * CriticalHitResistanceCoefficient);
-
-		// 是否暴击
-		const bool bIsCritical = FMath::RandRange(0.f, 1.f) < EffectiveCritChance;
-		UMy_AuraAbilitySystemLibrary::SetIsCriticalHit(EffectContextHandle, bIsCritical);
-		if (bIsCritical)
-		{
-			// 应用暴击伤害倍率
-			Damage *= SourceCriticalHitDamage;
-		}
-	}
-
-	/*
-	 * 6. 径向伤害：按目标到球心的距离衰减
-	 *
-	 * 放在最后一步、且在抗性循环之外，有两个原因：
-	 *   ① DamageToResistance 里注册了 4 种伤害类型，循环会跑 4 次。
-	 *      写进循环里就会被衰减 4 次（100 → 40 → 16 …），伤害直接打骨折。
-	 *   ② 这里是 Damage 的最终值，衰减只需要乘一次。
-	 *
-	 * 调引擎函数不是为了「打出范围伤害」，而是借它算一次距离衰减 ——
-	 * 它不扣血、也不返回伤害值：内部遍历球体查询到的所有 Actor，
-	 * 把「基础伤害 + 距离信息」打包成 FRadialDamageEvent 丢给每个 Actor 的
-	 * TakeDamage()，真正的衰减在 TakeDamage → InternalTakeRadialDamage 里算，
-	 * 而那个返回值被 ApplyRadialDamageWithFalloff 直接丢弃了。
-	 *
-	 * 所以先给目标挂一个临时 lambda 截住它 —— 这就是接口里 OnDamageDelegate 的用途。
-	 * 换成 Cast 到具体角色类也能做，但每加一种可受伤对象就要回来改这里。
-	 */
-	if (UMy_AuraAbilitySystemLibrary::IsRadialDamage(EffectContextHandle))
-	{
-		if (TargetAvatar->Implements<UMy_CombatInterface>())
-		{
-			if (IMy_CombatInterface* CombatInterface = Cast<IMy_CombatInterface>(TargetAvatar))
-			{
-				/*
-				 * ① 先挂监听
-				 *
-				 * 顺序不能反：真正触发广播的是下面那个引擎函数 ——
-				 * ApplyRadialDamageWithFalloff 内部会对目标调 TakeDamage，
-				 * TakeDamage 里再 OnDamageDelegate.Broadcast(实际伤害)。
-				 * 所以监听必须挂在调函数之前，挂晚了这次广播就漏掉了，Damage 保持原值。
-				 *
-				 * [&Damage] 是按引用捕获：lambda 里改的就是外面这个 Damage。
-				 * 写成 [Damage]（按值）会拷一份副本，改完外面的还是原值，等于没写。
-				 */
-				FDelegateHandle DamageHandle = CombatInterface->GetOnDamageSignature().AddLambda(
-					[&Damage](float DamageAmount)
-					{
-						// 引擎算完的距离衰减伤害，覆盖掉前面累加出来的原值
-						Damage = DamageAmount;
-					});
-
-				// ② 再调引擎函数：它内部触发 Broadcast，回到上面那个 lambda 改写 Damage
-				UGameplayStatics::ApplyRadialDamageWithFalloff(
-					TargetAvatar,	// 只为取 World
-					Damage,			// BaseDamage：内圈吃满的伤害
-					0.f,			// MinimumDamage：0 = 完全按衰减比例，没有保底伤害
-					UMy_AuraAbilitySystemLibrary::GetRadialDamageOrigin(EffectContextHandle),
-					UMy_AuraAbilitySystemLibrary::GetRadialDamageInnerRadius(EffectContextHandle),
-					UMy_AuraAbilitySystemLibrary::GetRadialDamageOuterRadius(EffectContextHandle),
-					1.f,			// Falloff：1 = 线性衰减，越大越靠外掉得越狠
-					UDamageType::StaticClass(),
-					TArray<AActor*>(),
-					SourceAvatar,	// DamageCauser：会被自动排除，避免打到自己
-					nullptr);
-
-				// ③ 用完立刻摘掉
-				// ★ 教程漏了这行。lambda 捕获的是栈变量 Damage 的引用，
-				// 函数返回后这个引用就悬空了；不摘掉的话，下一次广播会写到已释放的栈内存上。
-				CombatInterface->GetOnDamageSignature().Remove(DamageHandle);
-			}
-		}
-	}
-
-	// ===== 输出最终伤害值 =====
+	// ===== 阶段 5：输出最终伤害 =====
 	OutExecutionOutput.AddOutputModifier(FGameplayModifierEvaluatedData(
 		UMy_AuraAttributeSet::GetIncomingDamageAttribute(),
 		EGameplayModOp::Additive,
-		Damage
+		Ctx.Damage
 	));
 }

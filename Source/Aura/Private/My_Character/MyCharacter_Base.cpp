@@ -157,7 +157,11 @@ USkeletalMeshComponent* AMyCharacter_Base::GetWeapon_Implementation()
 
 void AMyCharacter_Base::Die(const FVector& DeathImpulse)
 {
-	Weapon->DetachFromComponent(FDetachmentTransformRules(EDetachmentRule::KeepWorld, true));
+	// Boss 的武器合在角色网格里（Weapon 组件没网格）→ 没武器网格就不 detach
+	if (Weapon != nullptr && Weapon->GetSkinnedAsset() != nullptr)
+	{
+		Weapon->DetachFromComponent(FDetachmentTransformRules(EDetachmentRule::KeepWorld, true));
+	}
 	MulticastHandleDeath(DeathImpulse);
 }
 
@@ -165,16 +169,21 @@ void AMyCharacter_Base::MulticastHandleDeath_Implementation(const FVector& Death
 {
 	UGameplayStatics::PlaySoundAtLocation(this, DeathSound, GetActorLocation());
 
-	Weapon->SetSimulatePhysics(true);
-	Weapon->SetEnableGravity(true);
-	Weapon->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
-	Weapon->AddImpulse(DeathImpulse * 0.04f, NAME_None, true); // ★ 武器冲量（0.1 倍，因为轻）
+	// 布娃娃 + 死亡冲量。bVelChange 必须为 false：true 会把 DeathImpulse（默认 14000）当成速度变化
+	// → 140 m/s，所有敌人（尤其 Boss 大网格）都会被打飞；false 按质量算冲量，小怪飞一点、Boss 只倒一下
+	if (Weapon != nullptr && Weapon->GetSkinnedAsset() != nullptr)
+	{
+		Weapon->SetSimulatePhysics(true);
+		Weapon->SetEnableGravity(true);
+		Weapon->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+		Weapon->AddImpulse(DeathImpulse * 0.04f, NAME_None, false); // ★ 武器冲量（0.04 倍，因为轻）
+	}
 
 	GetMesh()->SetSimulatePhysics(true);
 	GetMesh()->SetEnableGravity(true);
 	GetMesh()->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
 	GetMesh()->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
-	GetMesh()->AddImpulse(DeathImpulse, NAME_None, true); // ★ 身体冲量（全量）
+	GetMesh()->AddImpulse(DeathImpulse, NAME_None, false); // ★ 身体冲量（全量，按质量）
 
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
@@ -195,13 +204,18 @@ void AMyCharacter_Base::Dissolve()
 	if (IsValid(DissolveMaterialInstance))
 	{
 		UMaterialInstanceDynamic* DynamicMaterial = UMaterialInstanceDynamic::Create(DissolveMaterialInstance, this);
-		GetMesh()->SetMaterial(0, DynamicMaterial);
+		// 所有材质槽共用同一个 MID：多材质槽模型（Boss/Grux）也能整体消融，Timeline 只需驱动一个实例
+		const int32 NumMaterials = GetMesh()->GetNumMaterials();
+		for (int32 i = 0; i < NumMaterials; ++i)
+		{
+			GetMesh()->SetMaterial(i, DynamicMaterial);
+		}
 		StartDissolveTimeline(DynamicMaterial);
 	}
 
-	if (IsValid(WeaponDissolveMaterialInstance))
+	if (IsValid(WeaponDissolveMaterialInstance) && Weapon != nullptr && Weapon->GetSkinnedAsset() != nullptr)
 	{
-		UMaterialInstanceDynamic* DynamicMaterial = UMaterialInstanceDynamic::Create(DissolveMaterialInstance, this);
+		UMaterialInstanceDynamic* DynamicMaterial = UMaterialInstanceDynamic::Create(WeaponDissolveMaterialInstance, this);
 		Weapon->SetMaterial(0, DynamicMaterial);
 		StartWeaponDissolveTimeline(DynamicMaterial);
 	}
@@ -270,22 +284,22 @@ void AMyCharacter_Base::OnRep_Burned()
 {
 }
 
-FVector AMyCharacter_Base::GetWeaponSockLocation_Implementation(const FGameplayTag& MontageTag)
+FVector AMyCharacter_Base::GetWeaponSockLocation_Implementation(const FGameplayTag& SocketTag)
 {
 	const FMy_AuraGameplayTags& GameplayTags = FMy_AuraGameplayTags::GetInstance();
-	if (MontageTag.MatchesTagExact(GameplayTags.My_CombatSocket_Weapon) && IsValid(Weapon))
+	if (SocketTag.MatchesTagExact(GameplayTags.My_CombatSocket_Weapon) && IsValid(Weapon))
 	{
 		return Weapon->GetSocketLocation(WeaponTipSockName);
 	}
-	if (MontageTag.MatchesTagExact(GameplayTags.My_CombatSocket_LeftHand))
+	if (SocketTag.MatchesTagExact(GameplayTags.My_CombatSocket_LeftHand))
 	{
 		return GetMesh()->GetSocketLocation(LeftHandSockName);
 	}
-	if (MontageTag.MatchesTagExact(GameplayTags.My_CombatSocket_RightHand))
+	if (SocketTag.MatchesTagExact(GameplayTags.My_CombatSocket_RightHand))
 	{
 		return GetMesh()->GetSocketLocation(RightHandSockName);
 	}
-	if (MontageTag.MatchesTagExact(GameplayTags.My_CombatSocket_Tail))
+	if (SocketTag.MatchesTagExact(GameplayTags.My_CombatSocket_Tail))
 	{
 		return GetMesh()->GetSocketLocation(TailSockName);
 	}

@@ -57,6 +57,15 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "My_Ability|Common|Impulse")
 	float KnockbackMagnitude = 600.f;
 
+	// ===== 削韧 / 危招（Boss 招用；玩家技能也可以填）=====
+	/** 削韧 / 冲击力：>= 目标削韧阈值才触发 HitReact（0 = 任何伤害都硬直） */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Ability|Common|Damage")
+	float PoiseDamage = 0.f;
+
+	/** 危招：不可格挡（完美格挡 / 普通格挡都不生效，只能用无敌帧闪避） */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Ability|Common|Damage")
+	bool bUnblockable = false;
+
 	// ===== 径向伤害（AOE：按目标到球心的距离衰减）=====
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "My_Ability|Common|Radial")
 	bool bIsRadialDamage = false;

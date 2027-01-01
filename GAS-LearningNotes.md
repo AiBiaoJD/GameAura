@@ -22745,3 +22745,62 @@ Static Cue 定位是**无状态、纯表现**，所以把「有跨帧状态的�
 ## 129.8 一句话总结
 
 > **弹反 Cue 改成「事件 → 本机 Invoke + Client RPC 重放」只给拥有者看（ExecuteGameplayCue 是服务器多播）；FGameplayEventData 的 Instigator 全靠自己填；弹反窗口归 NotifyState、MinHoldTime 只决定松手后何时收招且必须 ≥ 窗口结束；特效用 7 个 emitter 的 Niagara（From Point 自动给方向、Velocity Aligned 拉成光针、Particle State 是 Scale Sprite Size 的前置依赖、System 要改 Once）；GC 换 Spawn System at Location + 删旧 Cascade 节点后再删旧包。**
+
+## 130 Boss 战落地（一）：削韧/危招管线、Boss 类与招式调度器、伤害管线分阶段、蒙太奇与双球去重、死亡布娃娃与消融
+
+## 130.1 一句话回顾
+
+Boss（Grux）从 C++ 到蓝图全链路打通：削韧（Poise）与危招（Unblockable）走「Params → SetByCaller/DynamicAssetTag → ExecCalc → Context → HandleIncomingDamage」；`AEnemy_BossCharacter`（Threat 表 + ResetBoss）与 `UMy_BossCombatComponent`（招式表、权重随机、冷却读 GA 的 Cooldown GE）做调度；ExecCalc 与 HandleIncomingDamage 拆成 6 阶段管线；蓝图侧 5 GE + 5 GA + 4 蒙太奇（Slot `UpperBody`）+ 双刀双球去重；死亡布娃娃（`AddImpulse` bVelChange 必须 false）+ 消融（遍历所有材质槽、Weapon 空网格判空）。
+
+## 130.2 削韧（Poise）与危招（Unblockable）：「通道 + 水源」
+
+- 通道（C++）：
+  - `FMy_DamageEffectParams` 加 `PoiseDamage`（float）、`bUnblockable`（bool）；`FMY_AuraGamePlayEffectContext` 加 `PoiseDamage`（NetSerialize 位 20，位数 21）。
+  - `ApplyDamageEffect`：`AssignTagSetByCallerMagnitude(My_EffectData_Poise, Params.PoiseDamage)`；`bUnblockable` → `Spec->AddDynamicAssetTag(My_Attack_Unblockable)`。
+  - `My_ExeCalc_Damage`：`bUnblockable = Spec.GetDynamicAssetTags().HasTag(My_Attack.Unblockable)`，`!bUnblockable` 才进 Blocking 分支；`SetPoiseDamage(Context, SetByCaller(My_EffectData_Poise))`。`Invulnerable`（无敌帧）分支在最前，不受影响。
+  - `HandleIncomingDamage → HandleSurvivingDamage`：`PoiseDamage >= 阈值` 才 `TryActivate(HitReact)`（`AEnemy_Characte::CanBeInterruptedByPoise`：发怒后 `My_State.Enraged` 用 `EnragedPoiseThreshold`）。
+- 水源（基类字段）：`My_AuraDamageGameplayAbility` 加 `PoiseDamage`（默认 0）、`bUnblockable`（默认 false），`MakeDamageEffectParamsFromClassDefaults` 里填进 Params。不加这两个字段，Make 打包出来的 Params 永远是 0/false（结构体有字段 ≠ 有人赋值）。
+- 阈值：`AEnemy_Characte`：`bCanEnrage / EnrageHealthPercent 0.5 / PoiseThreshold 30 / EnragedPoiseThreshold 60 / bEnrageTriggered`；小怪阈值 0 = 任何伤害都硬直（行为不变）。
+- **玩家侧没有 PoiseThreshold / 没有 HitReact GA** → Boss 攻击的 `PoiseDamage` 对玩家无效（削韧是单向的：玩家打 Boss 有效）；玩家韧性留 T2。
+- `bStaggerOnParry`：完美格挡时攻击者是否吃 HitReact（ExecCalc 完美格挡分支读）；小怪 true，Boss 设 **false**（弹反 Boss 只免伤 + 特效 + Hitstop，不打断；打断 Boss 靠高削韧攻击）。
+
+## 130.3 Boss 类与招式调度器
+
+- `AEnemy_BossCharacter`（继承 `AEnemy_Characte`）：`AddThreat`（HandleIncomingDamage 按伤害记仇）、`GetThreatTarget`（最高仇恨；新目标要超当前 10% 且等 `TargetSwitchWindup` 0.5s 才换；没人记仇时回退 `IMy_Enemy_Interface::Execute_GetCombatTarget`）、`ResetBoss`（清仇恨/清 Enraged/回满血/回出生点 + 调组件 `ResetMoves`）。**暴露 `GetThreatTarget` 为 `UFUNCTION(BlueprintCallable)`**（BT Service 要调）。
+- `UMy_BossCombatComponent`（挂在 Boss 蓝图）：`FMy_BossMove` = `AbilityTag / Weight / MinRange / MaxRange / bOnlyWhenEnraged / bOnlyBeforeEnraged`（**没有 Cooldown 字段**）；`Moves` 数组、`MinAttackInterval 0.6`、`EnragedMinAttackInterval 0.35`、`bShowDebug`。
+  - `CanStartMove(Target)`（BT Service 写黑板 `bCanAttack`）、`TryActivateMove(Target)`（BT Task 调）、`IsBusy()`（`GetCurrentMinAttackInterval`：发怒用 0.35，或 `GetCurrentMontage() != nullptr`）、`ResetMoves()`。
+  - 选招：`PickMoveIndex` 过滤可用（Tag 有效、权重>0、**不在冷却**、阶段、距离）→ 排除上一招 → 按 Weight 加权随机；只剩上一招可用时允许重复；无候选返回 `INDEX_NONE`。
+  - **冷却不存组件**：`IsMoveOnCooldown(AbilityTag)` 遍历 `ASC->GetActivatableAbilities()` 找 `Spec.Ability->AbilityTags.HasTag(Tag)` 的 spec → `GetCooldownTags()`（Cooldown GE 的 GrantedTags）→ `ASC->HasAnyMatchingGameplayTags(*CooldownTags)`（与引擎 `CheckCooldown` 同款判定）。UE5.2 的 ASC 没有 `GetCooldownTimeRemaining`。
+  - `TryActivateMove` 只有 `TryActivateAbilitiesByTag` 成功才更新 `LastMoveIndex/LastMoveTime`（失败不占冷却/间隔）。
+  - `bOnlyWhenEnraged` 与 `bOnlyBeforeEnraged` 互斥；两个都不勾 = 两阶段都能用。
+
+## 130.4 伤害管线分阶段重构
+
+- `My_ExeCalc_Damage.cpp`：`Execute_Implementation` 只剩 6 步调用；`FMy_DamageCalcContext` 传数据；匿名命名空间 static 函数：`My_HandleDefense`（无敌帧/完美闪避、完美格挡/普通格挡）、`My_CaptureAttributes`、`My_ApplyResistance`、`My_ApplyBlock`、`My_ApplyArmor`、`My_ApplyCritical`、`My_ApplyRadialFalloff`；`My_DetermineDebuff` 原函数。
+- `My_AuraAttributeSet.cpp::HandleIncomingDamage`：6 阶段（取伤害清零 → 扣血 → 致命/存活分流 → Boss 逻辑 → 表现 → Debuff），拆成私有成员：`ApplyHealthLoss / HandleFatalDamage / HandleSurvivingDamage / HandleBossLogic / ShowDamageFeedback / PlayMeleeImpactCue`。
+- 踩坑：参数名 `IncomingDamage` 遮蔽属性成员 → C4458（项目警告当错误），改 `InDamage`。
+
+## 130.5 蓝图侧（Boss 战）
+
+- Boss 蓝图 `My_BP_Boss_Grux`（父类 `AEnemy_BossCharacter`）：Mesh=Grux、Anim Class=`Grux_AnimBlueprint`、`bCanEnrage`✓、`EnrageHealthPercent 0.5`、`PoiseThreshold 30`、`EnragedPoiseThreshold 60`、`bStaggerOnParry` **不勾**、`RightHandSockName = FX_Trail_R_01`、`LeftHandSockName = FX_Trail_L_01`、`MeleeHitRadius 200`、`MeleePerfectDodgeRadius 180`、`AIControllerClass = My_BP_AuraAIController`、`BehaviorTree = My_BT_Enemy`（临时）、挂 `My_BossCombatComponent` 招式表 4 行（Cleave3/Slam/Leap/Fireball，Fireball `bOnlyWhenEnraged`✓）。
+- GE 5 个（父类 `GameplayEffect`，Has Duration，无 Modifier）：`My_GE_Boss_Cd_Cleave3 4s / Slam 8s / Leap 6s / Fireball 7s`（GrantedTags `My_CoolDown.Boss.*`，ini 注册）+ `My_GE_Boss_Invuln 1.5s`（GrantedTags `My_State.Invulnerable`）。
+- GA 5 个：`My_GA_Boss_Cleave3/Slam/Leap`（复制 `My_GA_MeleeAttack`，父类 `My_AuraMelleAttack`→`My_AuraDamageGameplayAbility`）、`My_GA_Boss_Fireball`（复制 `My_GA_EnemyFIrebolt`）、`My_GA_Boss_Enrage`（新建 `My_AuraGameplayAbilityBase`）。Ability Tags = `My_Abilities.Boss.*`；Cooldown GE 填上（Enrage 不填）；固定蒙太奇（删 `Get Attack Montage → Random → Break → Set`）；`WaitGameplayEvent` EventTag = `My_Event.Montage.Boss.Cleave3/Slam/Leap`（ini 注册，`Only Trigger Once` 不勾）；`Get Weapon Sock Location` 的 SocketTag 引脚填 `My_CombatSocket.LeftHand/RightHand`；伤害参数 `Damage 20~30 / Physical / Poise 20 / bUnblockable`（Cleave3 false、Slam/Leap true）/ Debuff 0 / DeathImpulse 0；`Net Execution Policy = Server Only`。
+- 双刀双球去重：Cleave3/Leap 左右各一次 `Get Weapon Sock Location` → 各一次 `GetLivePlayersWithRadius`（球心 = 对应刀尖）→ `HitActors` 数组每段 `Clear`，循环里 `Contains` 已在本段打过就跳过 → 同一段同一目标只结算一次；段与段之间不去重（四段 = 4 次伤害）。
+- 蒙太奇：`My_AM_Boss_Cleave3`（`PrimaryAttack_FourStrikes`）、`My_AM_Boss_Slam`（`PrimaryAttack_RA`）、`My_AM_Boss_Leap`（`Stampede` → `Stampede_Knockup`，击飞帧挂通知）、`My_AM_Boss_Enrage`（`Ultimate_Roar`）；Slot = `UpperBody`；受击 `My_AM_Boss_HitReact`（`HitReact_Front`）需要全身播 → 给 `Grux_AnimBlueprint` 在 Output Pose 前加一个 `FullBody` Slot 节点，受击蒙太奇 Slot 改 `FullBody`。
+- `AttackMontage` 数组（3 项：Cleave3/Slam/Leap；Enrage 不填）：`MontageTag = My_Montage.Attack.1/2/3`（Cue 查表 key）、`SocketTag` 留空（Cue 只用 ImpactSound 了）、`ImpactSound = Grux_Effort_PainHeavy_01`。Cue 链：`PlayMeleeImpactCue` 用 `GetCurrentMontage()` 在数组找 `Matched` → `CueParams.AggregatedSourceTags/TargetTags.AddTag(Matched->MontageTag)` → `My_GC_MeleeImpact` 用 `GetTaggedMontageByTag(Instigator, MontageTag)` 回数组找同 tag 项拿 `ImpactSound`（C++ `MyCharacter_Base.cpp:90` 遍历自己的 AttackMontage 数组）。
+- MotionWarping：`My_UpdateFacingTarget`（`IMy_CombatInterface` 的 `BlueprintImplementableEvent`，只能蓝图实现）→ `Add or Update Warp Target from Location`（Warp Target Name `FacingTarget`）；Leap 蒙太奇上的 `MotionWarping` 通知 = `Root Motion Modifier` **Skew Warp**，`Warp Translation`✓ + `Ignore ZAxis`✓ + `Warp Rotation` Facing → Root Motion 位移缩放到玩家当时位置；`Moves` 里 Leap `MaxRange` 收窄到 900~1000（Skew Warp 太远不自然）。
+- 出场动画：`Grux_AnimBlueprint` 自带 `LevelStart`，不用管。
+
+## 130.6 崩溃与表现问题排查
+
+- `AEnemy_Characte::PossessedBy`：Boss 蓝图 `AIControllerClass` 默认 `AAIController` → `Cast<AMy_AuraAIController>` 得 null → `AuraAIController->GetBlackboardComponent()` 崩（栈在 `FObjectHandle::Resolve`）；`BehaviorTree` 也为空。修：C++ 加判空 `if (AuraAIController == nullptr || BehaviorTree == nullptr) return;`；蓝图 `AIControllerClass = My_BP_AuraAIController`、`BehaviorTree` 填 BT。
+- `BeginPlay` 的 `CastChecked<UMy_AuraUserWidget>(HealthBar->GetUserWidgetObject())`：Boss 蓝图 `HealthBar` 的 Widget Class 空 → `CastChecked` 失败 Fatal；改 `Cast` + 判空（`HealthBar ? Cast<...>(...) : nullptr`）。
+- 血条不显示：`HealthBar`（WidgetComponent）的 `Space` 必须和哥布林一样 **`Screen`**（World 会按世界平面渲染被挡、编辑器里显示白板）；`Draw Size`/`Relative Scale`/`Pivot` 对齐哥布林。`My_WBP_EnemyHealthBar` 里 `BP Enemy Base` 的 Cast 要从 `MY_BP_Enemy_Base` 改成 C++ 基类 **`Enemy_Characte`**（Boss 不是 `MY_BP_Enemy_Base` 子类）。
+- 死亡乱飞：`MulticastHandleDeath` 里 `AddImpulse(DeathImpulse, NAME_None, true)` 第三个参数 `bVelChange=true` 把 `DeathImpulse`（默认 14000）当**速度变化** → 140 m/s。改 `false`（按质量算冲量）；删掉临时加的 `bUseRagdollOnDeath`（所有敌人死亡都布娃娃）。
+- 消融：`StartDissolveTimeline` 是 `BlueprintImplementableEvent`，Boss 蓝图自己实现（Timeline → `Set Scalar Parameter Value(Dissolve)` on MID）；`Dissolve()` 遍历 `GetNumMaterials()` 所有槽设同一个 MID；`Weapon` 空网格判空 `Weapon->GetSkinnedAsset() != nullptr`（Grux 武器合在角色网格里）；Grux 无专用消融材质 → 新建 `M_Grux_Dissolve`（Masked + T_Noise01 + Dissolve + Emissive 边缘）+ `MI_Grux_Dissolve`（5 槽共用一个 MID，全身同色消融，先这样）。
+- 纹理流送池：`TEXTURE STREAMING POOL OVER 61 MiB BUDGET` → `DefaultEngine.ini` `r.Streaming.PoolSize` 1000 → 4000。
+- `GetWeaponSockLocation` 参数名 `MontageTag` 改 **`SocketTag`**（它按 `My_CombatSocket.*` 取位置，和 MontageTag 无关）；蓝图节点引脚名随之变，编译后检查旧 GA 的连线。
+
+## 130.7 一句话总结
+
+> **削韧/危招靠「基类字段（水源）+ Params/SetByCaller/DynamicAssetTag（通道）+ ExecCalc 分流 + HandleIncomingDamage 阈值」；Boss 调度器不存冷却，读 GA 的 Cooldown GE（GetCooldownTags + HasAnyMatchingGameplayTags）；`AddImpulse` 的 bVelChange 是速度变化不是冲量；`Space=Screen` 才是头顶血条；Grux 双刀用 `FX_Trail_L_01/R_01` 两个 socket 各测一球 + HitActors 去重；MotionWarping 靠 Skew Warp 的 Warp Translation 对齐目标。**

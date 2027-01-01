@@ -163,6 +163,13 @@ FGameplayEffectContextHandle UMy_AuraAbilitySystemLibrary::ApplyDamageEffect(con
 	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(EffectSpecHandle, GameplayTags.My_Debuff_Damage, Params.DebuffDamage);
 	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(EffectSpecHandle, GameplayTags.My_Debuff_Duration, Params.DebuffDuration);
 	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(EffectSpecHandle, GameplayTags.My_Debuff_Frequency, Params.DebuffFrequency);
+	// 削韧（SetByCaller → ExecCalc 写进 Context，HandleIncomingDamage 判 Boss 是否被打断）
+	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(EffectSpecHandle, GameplayTags.My_EffectData_Poise, Params.PoiseDamage);
+	// 危招：挂 DynamicAssetTag，ExecCalc 看到 My_Attack.Unblockable 就跳过格挡判定
+	if (Params.bUnblockable && EffectSpecHandle.IsValid() && EffectSpecHandle.Data.IsValid())
+	{
+		EffectSpecHandle.Data->AddDynamicAssetTag(GameplayTags.My_Attack_Unblockable);
+	}
 	Params.TargetASC->ApplyGameplayEffectSpecToSelf(*EffectSpecHandle.Data);
 
 	return EffectContextHandle;
@@ -303,6 +310,15 @@ FVector UMy_AuraAbilitySystemLibrary::GetDeathImpulse(const FGameplayEffectConte
 	return FVector::ZeroVector;
 }
 
+float UMy_AuraAbilitySystemLibrary::GetPoiseDamage(const FGameplayEffectContextHandle& EffectContextHandle)
+{
+	if (const FMY_AuraGamePlayEffectContext* AuraGamePlayEffectContext = static_cast<const FMY_AuraGamePlayEffectContext*>(EffectContextHandle.Get()))
+	{
+		return AuraGamePlayEffectContext->GetPoiseDamage();
+	}
+	return 0.f;
+}
+
 FVector UMy_AuraAbilitySystemLibrary::GetKnockback(const FGameplayEffectContextHandle& EffectContextHandle)
 {
 	if (const FMY_AuraGamePlayEffectContext* AuraGamePlayEffectContext = static_cast<const FMY_AuraGamePlayEffectContext*>(EffectContextHandle.Get()))
@@ -361,6 +377,14 @@ void UMy_AuraAbilitySystemLibrary::SetDeathImpulse(FGameplayEffectContextHandle&
 	if (FMY_AuraGamePlayEffectContext* AuraGamePlayEffectContext = static_cast<FMY_AuraGamePlayEffectContext*>(EffectContextHandle.Get()))
 	{
 		AuraGamePlayEffectContext->SetDeathImpulse(InDeathImpulse);
+	}
+}
+
+void UMy_AuraAbilitySystemLibrary::SetPoiseDamage(FGameplayEffectContextHandle& EffectContextHandle, float InPoiseDamage)
+{
+	if (FMY_AuraGamePlayEffectContext* AuraGamePlayEffectContext = static_cast<FMY_AuraGamePlayEffectContext*>(EffectContextHandle.Get()))
+	{
+		AuraGamePlayEffectContext->SetPoiseDamage(InPoiseDamage);
 	}
 }
 

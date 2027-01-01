@@ -7,6 +7,8 @@
 #include "AttributeSet.h"
 #include "My_AuraAttributeSet.generated.h"
 
+class AEnemy_Characte;
+
 #define ATTRIBUTE_ACCESSORS(ClassName, PropertyName) \
  	GAMEPLAYATTRIBUTE_PROPERTY_GETTER(ClassName, PropertyName) \
  	GAMEPLAYATTRIBUTE_VALUE_GETTER(PropertyName) \
@@ -299,6 +301,14 @@ private:
 	void HandleIncomingDamage(const FMy_EffectProperties& Props);
 	void HandleIncomingXP(const FMy_EffectProperties& Props);
 	void Debuff(const FMy_EffectProperties& Props);
+
+	/* ===== HandleIncomingDamage 管线（顺序见 cpp）===== */
+	void ApplyHealthLoss(float InDamage, float& OutNewHealth, bool& bOutFatal);
+	void HandleFatalDamage(const FMy_EffectProperties& Props);
+	void HandleSurvivingDamage(const FMy_EffectProperties& Props, AEnemy_Characte* Enemy);
+	void HandleBossLogic(const FMy_EffectProperties& Props, AEnemy_Characte* Enemy, float InDamage, float NewHealth, bool bFatal);
+	void ShowDamageFeedback(const FMy_EffectProperties& Props, float InDamage);
+	void PlayMeleeImpactCue(const FMy_EffectProperties& Props);
 };
 
 

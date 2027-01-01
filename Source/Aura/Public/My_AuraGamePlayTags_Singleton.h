@@ -88,6 +88,12 @@ public:
 
 	// 伤害数值（GE 的 SetByCaller）
 	FGameplayTag My_EffectData_Damage;
+	// 削韧 / 冲击力（GE 的 SetByCaller；ExecCalc 写进 Context，HandleIncomingDamage 判 Boss 是否被打断）
+	FGameplayTag My_EffectData_Poise;
+
+	// 攻击属性标签（伤害 GE 的 DynamicAssetTags）
+	// 危招：不可格挡（完美格挡 / 普通格挡都不生效），只能用闪避无敌帧躲
+	FGameplayTag My_Attack_Unblockable;
 
 	// GE 授予的标签
 	FGameplayTag My_EffectGranted_HitReact;
@@ -115,6 +121,13 @@ public:
 	FGameplayTag My_Abilities_HitReact; // 受击，暂时没使用
 	FGameplayTag My_Abilities_Dodge; // 闪避，绑 My_InputTag.Dodge
 	FGameplayTag My_Abilities_Block; // 格挡，绑 My_InputTag.Block
+
+	// Boss 招式（My_BossCombatComponent 的招式表按这些 Tag 激活对应 GA）
+	FGameplayTag My_Abilities_Boss_Enrage;   // 发怒（Phase 2 过场）
+	FGameplayTag My_Abilities_Boss_Cleave3;  // 三段挥砍
+	FGameplayTag My_Abilities_Boss_Slam;     // 重劈（危招，不可格挡）
+	FGameplayTag My_Abilities_Boss_Leap;     // 跳劈突进（危招，不可格挡）
+	FGameplayTag My_Abilities_Boss_Fireball; // 三连火球（Phase 2 解锁）
 
 	// ---- 4.3 空技能哨兵 ----
 	// 表示"这个槽位没有技能"，等价于 AbilityTag 的 nullptr。
@@ -180,6 +193,7 @@ public:
 	FGameplayTag My_State_Invulnerable;
 	FGameplayTag My_State_Blocking;      // 按住格挡中（My_GA_Block 的 ActivationOwnedTags）
 	FGameplayTag My_State_ParryWindow;   // 弹反窗口（按下格挡后 0.18s 内）
+	FGameplayTag My_State_Enraged;       // Boss 发怒（Phase 2）：移速/攻速提升 + Hyper Armor
 
 
 	// ===== 十、事件 Event =====

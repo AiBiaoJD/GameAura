@@ -65,6 +65,29 @@ Source/Aura/
 曾有一次会话里 AI 在项目根目录留下了 20+ 个 `_*.py` / `_*.txt` 临时文件和一个
 5.9 MB 的 `compile_commands.json`，把用户的项目文件夹弄乱了。
 
+## 交付前自检（硬性，2026-12-30 起，用户要求提高 AI 信任度）
+
+> 对应项目级 skill：`.workbuddy-ai/skills/ue-verify/SKILL.md`（改完 C++ 自动按它执行；也可显式调用）。三原则：**verify**（逐项核验、列未验证项）/ **no-patch**（修根因，同一个错第二次就下沉成检查）/ **no-prose**（MEMORY.md/CLAUDE.md 保持精简，删过时重复文档与废话注释）。
+
+每次交付 C++ / 资产改动前，AI 必须按顺序自查，并在回复末尾给出「自检结果」：
+
+1. **引擎 API 核对**：涉及 UE 类型/函数/宏/属性时，先在 `D:/UE Engine/UE_5.2/Engine/...`（或 `Engine/Plugins/...`）头文件里 grep 确认签名、const、参数个数、枚举名（例：`TObjectPtr<const AActor>::Get()` 返回 `const AActor*`，赋给 `AActor*` 必须 `const_cast`）。
+2. **头/源一致**：新增/修改的函数声明与定义逐一对上（名字、参数、const、`UFUNCTION`/`UFUNCTION(BlueprintCallable)` 宏、返回值）。
+3. **include 齐全**：用到的类型都有对应 include，按项目习惯顺序；不要依赖别处间接包含。
+4. **细节核对**：`const`/指针转换、委托 `AddDynamic` 的参数个数匹配、`FGameplayTag` 是否已在 `My_AuraGamePlayTags_Singleton` / `DefaultGameplayTags.ini` 注册、`TObjectPtr` 与裸指针混用。
+5. **编码**：`.cpp/.h` = BOM + 纯 CRLF；`GAS-LearningNotes.md` = 无 BOM + CRLF；memory = 无 BOM + LF。用 Python 数字节校验。
+6. **新建 `.h/.cpp` 必须跑 UBT `-projectfiles`**（见上文规则）。
+7. **资产类改动（.uasset）**：无法编译验证，必须明确告诉用户「需要在编辑器里做什么 + 怎么验证」；可用 `grep -a` 检查资产内引用字符串（如 `GameplayCue.My_PerfectBlock`、`NS_My_PerfectBlock`）。
+8. **无法静态验证的必须明说**：写「未验证：xxx（需你 Build / 需在编辑器里做）」，不许假装通过。
+9. 回复末尾附一行：
+   `自检：编码 ✓ | 头源一致 ✓ | API 核对 ✓ | include ✓ | Tag ✓ | UBT -projectfiles ✓ | 未验证：编译（需你 Build）`
+10. **设计决策必须列出来**（2026-12-31 用户提出，来自 Thariq @trq212 的提示词技巧）：凡是用户提示词里没明说、由 AI 自己定的设计决策，交付时用小表列出：决策点 / 我选了 / 备选方案 / 为什么。重点覆盖五类岔路口——数据放哪（C++ 字段 / GE / Tag / DataAsset）、触发时机（激活瞬间 / Commit / 结束 / 每帧）、失败路径（激活失败 / 目标空 / 冷却中）、默认值与回退（含 2D/3D 距离这类细节）、逻辑归属（GA / 组件 / BT / 服务端客户端）。不许静默替用户做设计决定。
+
+> **自动编译（2026-12-30 用户选定 B 方案，默认开启）**：改完 C++ 后 AI 先自己跑一次 UBT 编译，编译通过才交付；报错自己改到过为止。
+> 命令：`"D://UE Engine//UE_5.2//Engine//Binaries//DotNET//UnrealBuildTool//UnrealBuildTool.exe" AuraEditor Win64 DebugGame -Project="D://UE5 Project//GameplayAbilitySystem_Aura-main//Aura.uproject" -WaitMutex`（必须 DebugGame，和 Rider 一致；Development 链接会失败）
+> 前提：**UE 编辑器 / Rider 的 Build 没占用 DLL**（编辑器开着会链接失败，遇到就告诉用户关掉编辑器再编，或退回静态自检）。
+> 蓝图/资产（.uasset）无法编译，仍需用户在编辑器里验证。
+
 ## 关键踩坑
 
 ### FBlackboardKeySelector 必须 ResolveSelectedKey

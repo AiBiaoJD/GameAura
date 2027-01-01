@@ -84,6 +84,8 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	* Effect SetbyCaller Tag
 	*/
 	GameplayTagsInstance.My_EffectData_Damage = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_EffectData.Damage"), FString("Effect Cause Damage"));
+	GameplayTagsInstance.My_EffectData_Poise = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_EffectData.Poise"), FString("Poise Damage (stagger threshold check)"));
+	GameplayTagsInstance.My_Attack_Unblockable = UGameplayTagsManager::Get().AddNativeGameplayTag(FName("My_Attack.Unblockable"), FString("Unblockable attack (perilous, dodge only)"));
 
 	/*
 	* Effect Granted Tag
@@ -203,6 +205,17 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 		FName("My_Abilities.Block"),
 		FString("Block Ability Tag")
 	);
+
+	GameplayTagsInstance.My_Abilities_Boss_Enrage = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Abilities.Boss.Enrage"), FString("Boss Enrage (Phase 2 transition)"));
+	GameplayTagsInstance.My_Abilities_Boss_Cleave3 = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Abilities.Boss.Cleave3"), FString("Boss 3-hit cleave combo"));
+	GameplayTagsInstance.My_Abilities_Boss_Slam = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Abilities.Boss.Slam"), FString("Boss perilous heavy slam (unblockable)"));
+	GameplayTagsInstance.My_Abilities_Boss_Leap = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Abilities.Boss.Leap"), FString("Boss leap gap closer (unblockable)"));
+	GameplayTagsInstance.My_Abilities_Boss_Fireball = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_Abilities.Boss.Fireball"), FString("Boss 3-fireball spread (Phase 2)"));
 
 	GameplayTagsInstance.My_Abilities_None = UGameplayTagsManager::Get().AddNativeGameplayTag(
 		FName("My_Abilities.None"),
@@ -402,6 +415,10 @@ void FMy_AuraGameplayTags::InitializeNativeGameplayTags()
 	GameplayTagsInstance.My_State_ParryWindow = UGameplayTagsManager::Get().AddNativeGameplayTag(
 		FName("My_State.ParryWindow"),
 		FString("Parry Window State")
+	);
+	GameplayTagsInstance.My_State_Enraged = UGameplayTagsManager::Get().AddNativeGameplayTag(
+		FName("My_State.Enraged"),
+		FString("Boss Enraged State (Phase 2)")
 	);
 
 	/*

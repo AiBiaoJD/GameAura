@@ -1,6 +1,7 @@
 ﻿// Copyright ABiao
 
 #include "My_Character/Enemy_Characte.h"
+#include "AbilitySystemComponent.h"
 #include "DrawDebugHelpers.h"
 #include "My_AuraGamePlayTags_Singleton.h"
 #include "Aura/Aura.h"
@@ -18,6 +19,14 @@
 #include "My_GameMode/My_GameState.h"
 #include "My_AbilitySystem/Data/My_LootTable.h"
 #include "My_EffectActor/My_LootPickup.h"
+
+bool AEnemy_Characte::CanBeInterruptedByPoise(float PoiseDamage) const
+{
+	const UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
+	const bool bEnraged = ASC != nullptr && ASC->HasMatchingGameplayTag(FMy_AuraGameplayTags::GetInstance().My_State_Enraged);
+	const float Threshold = bEnraged ? EnragedPoiseThreshold : PoiseThreshold;
+	return PoiseDamage >= Threshold;
+}
 
 void AEnemy_Characte::HighlightActor()
 {
@@ -178,6 +187,12 @@ void AEnemy_Characte::PossessedBy(AController* NewController)
 	if (!HasAuthority()) return;
 	AuraAIController = Cast<AMy_AuraAIController>(NewController);
 
+	// 没配 AI（AIControllerClass 不是 My_BP_AuraAIController，或 BehaviorTree 为空）→ 直接返回，别空指针崩
+	if (AuraAIController == nullptr || BehaviorTree == nullptr)
+	{
+		return;
+	}
+
 	AuraAIController->GetBlackboardComponent()->InitializeBlackboard(*BehaviorTree->BlackboardAsset);
 	AuraAIController->RunBehaviorTree(BehaviorTree);
 	AuraAIController->GetBlackboardComponent()->SetValueAsBool(FName("HitReacting"), false);
@@ -209,13 +224,14 @@ void AEnemy_Characte::BeginPlay()
 	 */
 
 	// SetWidgetController,因为里面是对委托绑定（也可以后绑定,但绑定后要广播初始值,保证UI正确）
-	if (UMy_AuraUserWidget* AuraUserWidget = CastChecked<UMy_AuraUserWidget>(HealthBar->GetUserWidgetObject()))
+	// 用 Cast + 判空而不是 CastChecked：蓝图没填 HealthBar 的 Widget Class 时（比如新建的 Boss 蓝图）不崩
+	if (UMy_AuraUserWidget* AuraUserWidget = HealthBar ? Cast<UMy_AuraUserWidget>(HealthBar->GetUserWidgetObject()) : nullptr)
 	{
 		AuraUserWidget->SetWidgetController(this);
 	}
 
 	// 初始化widgetController,里面是对委托的广播
-	if (UMy_AuraAttributeSet* AuraAS = CastChecked<UMy_AuraAttributeSet>(AttributeSet))
+	if (UMy_AuraAttributeSet* AuraAS = Cast<UMy_AuraAttributeSet>(AttributeSet))
 	{
 		AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(AuraAS->GetHealthAttribute()).AddLambda([this](const FOnAttributeChangeData& Data)
 		{

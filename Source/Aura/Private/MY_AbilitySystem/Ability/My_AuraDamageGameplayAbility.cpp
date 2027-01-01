@@ -31,6 +31,8 @@ FMy_DamageEffectParams UMy_AuraDamageGameplayAbility::MakeDamageEffectParamsFrom
 	Params.DeathImpulseMagnitude = DeathImpulseMagnitude;
 	Params.KnockbackChance = KnockbackChance;
 	Params.KnockbackMagnitude = KnockbackMagnitude;
+	Params.PoiseDamage = PoiseDamage;
+	Params.bUnblockable = bUnblockable;
 
 	/*
 	 * 冲量源点：决定击退 / 死亡冲量朝哪个方向飞
